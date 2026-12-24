@@ -11,6 +11,13 @@ const ENGINE_PORT: u16 = 12001;
 
 struct EngineState {
     child: Mutex<Option<CommandChild>>,
+    public_url: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+struct TunnelState {
+    child: Mutex<Option<CommandChild>>,
+    url: Mutex<Option<String>>,
 }
 
 fn engine_url() -> String {
@@ -45,11 +52,9 @@ fn engine_ready() -> bool {
     engine_up()
 }
 
-/// Starts the Lyn binary shipped as a Tauri sidecar.
-#[tauri::command]
-fn start_engine(app: AppHandle, state: State<'_, EngineState>) -> Result<String, String> {
+fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>) -> Result<(), String> {
     if engine_up() {
-        return Ok("already-running".into());
+        return Ok(());
     }
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
@@ -66,6 +71,10 @@ fn start_engine(app: AppHandle, state: State<'_, EngineState>) -> Result<String,
         .map_err(|e| format!("sidecar missing: {e}"))?
         .current_dir(data_dir);
 
+    let sidecar = match public_url {
+        Some(url) if !url.is_empty() => sidecar.env("EXFLOW_PUBLIC_URL", url),
+        _ => sidecar,
+    };
     let (mut events, child) = sidecar.spawn().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn(async move {
         use tauri_plugin_shell::process::CommandEvent;
@@ -82,7 +91,124 @@ fn start_engine(app: AppHandle, state: State<'_, EngineState>) -> Result<String,
         }
     });
     *state.child.lock().unwrap() = Some(child);
+    Ok(())
+}
+
+/// Starts the Lyn binary shipped as a Tauri sidecar.
+#[tauri::command]
+fn start_engine(app: AppHandle, state: State<'_, EngineState>) -> Result<String, String> {
+    let url = state.public_url.lock().unwrap().clone();
+    spawn_engine(&app, &state, url)?;
     Ok("spawned".into())
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the bundled web UI into app data so the engine can serve /app/ to
+/// members that open the room from another device.
+fn ensure_ui_assets(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let target = data_dir.join("dist");
+    let stamp = target.join("index.html");
+    if stamp.exists() {
+        return Ok(target);
+    }
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let source = resources.join("dist");
+    if !source.exists() {
+        return Err("bundel UI (dist) tidak ditemukan di resource aplikasi".into());
+    }
+    copy_dir(&source, &target)?;
+    Ok(target)
+}
+
+/// Opens a Cloudflare quick tunnel for host mode and returns the public URL.
+#[tauri::command]
+fn host_mode_start(
+    app: AppHandle,
+    state: State<'_, EngineState>,
+    tunnel: State<'_, TunnelState>,
+) -> Result<String, String> {
+    ensure_ui_assets(&app)?;
+    if let Some(url) = tunnel.url.lock().unwrap().clone() {
+        return Ok(url);
+    }
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let bin = if cfg!(windows) {
+        resources.join("cloudflared.exe")
+    } else {
+        resources.join("cloudflared")
+    };
+    if !bin.exists() {
+        return Err("cloudflared belum dibundel. Tambahkan biner cloudflared ke resource aplikasi.".into());
+    }
+    let (mut events, child) = app
+        .shell()
+        .command(bin.to_string_lossy().to_string())
+        .args(["tunnel", "--url", "http://127.0.0.1:12001", "--no-autoupdate"])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    *tunnel.child.lock().unwrap() = Some(child);
+
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    tauri::async_runtime::spawn(async move {
+        use tauri_plugin_shell::process::CommandEvent;
+        while let Some(event) = events.recv().await {
+            if let CommandEvent::Stderr(line) = event {
+                let text = String::from_utf8_lossy(&line).to_string();
+                if let Some(index) = text.find("https://") {
+                    let url: String = text[index..]
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
+                    if url.contains("trycloudflare.com") {
+                        let _ = tx.send(url);
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let url = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .map_err(|_| "Tunnel tidak memberikan URL dalam 30 detik".to_string())?;
+    *tunnel.url.lock().unwrap() = Some(url.clone());
+
+    // The engine reads EXFLOW_PUBLIC_URL at start, so restart it with the URL.
+    if let Some(child) = state.child.lock().unwrap().take() {
+        let _ = child.kill();
+    }
+    for _ in 0..40 {
+        if !engine_up() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    spawn_engine(&app, &state, Some(url.clone()))?;
+    Ok(url)
+}
+
+#[tauri::command]
+fn host_mode_stop(tunnel: State<'_, TunnelState>) -> Result<bool, String> {
+    if let Some(child) = tunnel.child.lock().unwrap().take() {
+        let _ = child.kill();
+    }
+    *tunnel.url.lock().unwrap() = None;
+    Ok(true)
 }
 
 /// Writes an exported project ZIP next to the app data directory.
@@ -152,11 +278,15 @@ pub fn run() {
         .plugin(tauri_plugin_installer::init())
         .manage(EngineState {
             child: Mutex::new(None),
+            public_url: Mutex::new(None),
         })
+        .manage(TunnelState::default())
         .invoke_handler(tauri::generate_handler![
             lyn_request,
             engine_ready,
             start_engine,
+            host_mode_start,
+            host_mode_stop,
             save_export,
             download_update,
             app_version

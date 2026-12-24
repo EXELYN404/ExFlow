@@ -2161,6 +2161,13 @@ fn h_research(req: Request) -> Response {
     let body = body_json(req)
     let question = jstr(body, "question").trim()
     if question.len() == 0 { return fail(400, "no_question", "Tulis pertanyaan dulu") }
+    let quota = research_quota(jstr(body, "license_token").trim())
+    if !jbool(quota, "ok") {
+        if jstr(quota, "reason") == "quota" {
+            return fail(429, "quota", "Kuota Exelyn Research hari ini habis (20 pesan per lisensi)")
+        }
+        return fail(401, "no_license", "Aktivasi lisensi dulu untuk memakai Exelyn Research")
+    }
     let history = json.get_list(body, "messages")
     let mut searched = jbool(body, "search")
     if !searched { searched = wants_search(question) }
@@ -2269,6 +2276,16 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
         rs_event(ws, "error", "Tulis pertanyaan dulu")
         return 0
     }
+    let quota = research_quota(jstr(req, "license_token").trim())
+    if !jbool(quota, "ok") {
+        if jstr(quota, "reason") == "quota" {
+            rs_event(ws, "error", "Kuota Exelyn Research hari ini habis (20 pesan per lisensi). Besok aktif lagi.")
+        } else {
+            rs_event(ws, "error", "Aktivasi lisensi dulu untuk memakai Exelyn Research.")
+        }
+        return 0
+    }
+    rs_event(ws, "status", "Kuota riset hari ini " + jint(quota, "used").to_str() + "/20")
     let history = json.get_list(req, "messages")
     let mut searched = jbool(req, "search")
     if !searched { searched = wants_search(question) }
@@ -3076,6 +3093,41 @@ fn h_room_role(req: Request) -> Response {
     }
 }
 
+fn h_room_cancel(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa menghentikan agen") }
+            let mut stopped = 0
+            for row in db.all(d, "room_messages") {
+                if jstr(row, "room_id") == rid && jstr(row, "status") == "streaming" {
+                    json.set_str(row, "status", "cancelled")
+                    json.set_str(row, "thinking_log", "Dihentikan oleh " + jstr(me, "name"))
+                    db.update(d, "room_messages", jstr(row, "id"), row)
+                    stopped = stopped + 1
+                }
+            }
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "room_id") == rid && jstr(row, "status") == "running" {
+                    json.set_str(row, "status", "cancelled")
+                    json.set_int(row, "finished_at", time.now_ms())
+                    db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                }
+            }
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_int(o, "stopped", stopped)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
 fn h_room_close(req: Request) -> Response {
     let rid = req.param("id").unwrap_or("").trim()
     let b = body_json(req)
@@ -3176,6 +3228,10 @@ fn run_room_agent(d: Db, rid: str, msg_id: str, qid: str, project: str, user: st
     room_msg_update(d, msg_id, content, "streaming", thinking, events)
     let mut touched = 0
     for round in 0..MAX_ROUNDS {
+        if room_msg_status(d, msg_id) == "cancelled" {
+            room_queue_done(d, qid, "cancelled")
+            return
+        }
         thinking = "Langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + " · menunggu " + model
         room_msg_update(d, msg_id, content, "streaming", thinking, events)
         let res = chat_complete(conf, msgs, 0)
@@ -3211,6 +3267,13 @@ fn run_room_agent(d: Db, rid: str, msg_id: str, qid: str, project: str, user: st
     room_msg_update(d, msg_id, content, "done", thinking, events)
     room_queue_done(d, qid, "done")
     touch_project(project, true)
+}
+
+fn room_msg_status(d: Db, msg_id: str) -> str {
+    match db.get(d, "room_messages", msg_id) {
+        some(m) => { return jstr(m, "status") },
+        none => { return "" }
+    }
 }
 
 fn room_queue_done(d: Db, qid: str, status: str) -> void {
@@ -3293,6 +3356,248 @@ fn h_room_agent(req: Request) -> Response {
     }
 }
 
+
+// ---------------------------------------------------------- licenses (v1) ---
+fn lic_db() -> Result<Db> {
+    return db.open(CONF_DIR + "/license.db")
+}
+
+fn lic_code_ok(code: str) -> bool {
+    let c = code.trim()
+    if !c.starts_with("EXFLOW-") { return false }
+    let parts = c.split("-")
+    if parts.len() != 4 { return false }
+    for i in 1..4 {
+        if parts[i].len() != 4 { return false }
+    }
+    return true
+}
+
+fn lic_up(s: str) -> str {
+    let mut t = s.trim()
+    t = t.replace("a", "A")
+    t = t.replace("b", "B")
+    t = t.replace("c", "C")
+    t = t.replace("d", "D")
+    t = t.replace("e", "E")
+    t = t.replace("f", "F")
+    return t
+}
+
+fn lic_find(d: Db, code: str) -> Json {
+    for row in db.all(d, "licenses") {
+        if lic_up(jstr(row, "code")) == lic_up(code) { return row }
+    }
+    return json.object()
+}
+
+fn lic_session(d: Db, token: str) -> Json {
+    let t = token.trim()
+    if t.len() == 0 { return json.object() }
+    for row in db.all(d, "license_sessions") {
+        if jstr(row, "token") == t { return row }
+    }
+    return json.object()
+}
+
+fn lic_valid(d: Db, token: str) -> Json {
+    let s = lic_session(d, token)
+    if json.len(s) == 0 { return json.object() }
+    let lic = lic_find(d, jstr(s, "code"))
+    if json.len(lic) == 0 { return json.object() }
+    if jstr(lic, "status") != "active" { return json.object() }
+    if jstr(lic, "device_id") != jstr(s, "device_id") { return json.object() }
+    return lic
+}
+
+fn lic_new_code() -> str {
+    let raw = crypto.random_hex(6)
+    return "EXFLOW-" + raw.slice(0, 4) + "-" + raw.slice(4, 8) + "-" + raw.slice(8, 12)
+}
+
+fn h_license_activate(req: Request) -> Response {
+    let b = body_json(req)
+    let code = jstr(b, "code").trim()
+    let device = jstr(b, "device_id").trim()
+    let name = jstr(b, "name").trim()
+    if !lic_code_ok(code) { return fail(400, "bad_code", "Format kode: EXFLOW-XXXX-XXXX-XXXX") }
+    if device.len() < 6 { return fail(400, "bad_device", "Device ID tidak terbaca") }
+    match lic_db() {
+        ok(d) => {
+            let lic = lic_find(d, code)
+            if json.len(lic) == 0 { return fail(404, "unknown_code", "Kode lisensi tidak dikenal") }
+            if jstr(lic, "status") == "revoked" { return fail(403, "revoked", "Kode lisensi diblokir") }
+            let bound = jstr(lic, "device_id")
+            if bound.len() == 0 {
+                json.set_str(lic, "device_id", device)
+                json.set_str(lic, "status", "active")
+                json.set_str(lic, "name", name)
+                json.set_int(lic, "activated_at", time.now_ms())
+                db.update(d, "licenses", jstr(lic, "id"), lic)
+            } else if bound != device {
+                return fail(409, "device_mismatch", "Kode ini sudah dipakai di perangkat lain")
+            }
+            let token = crypto.random_hex(24)
+            let s = json.object()
+            json.set_str(s, "token", token)
+            json.set_str(s, "code", code)
+            json.set_str(s, "device_id", device)
+            json.set_int(s, "created_at", time.now_ms())
+            db.insert(d, "license_sessions", s)
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "token", token)
+            json.set_str(o, "code", code)
+            json.set_str(o, "plan", jstr(lic, "plan"))
+            json.set_str(o, "name", jstr(lic, "name"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database lisensi tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_license_check(req: Request) -> Response {
+    let token = req.query("token").unwrap_or("").trim()
+    match lic_db() {
+        ok(d) => {
+            let lic = lic_valid(d, token)
+            let o = json.object()
+            if json.len(lic) == 0 {
+                json.set_bool(o, "valid", false)
+                return ok_json(json.encode(o))
+            }
+            json.set_bool(o, "valid", true)
+            json.set_str(o, "code", jstr(lic, "code"))
+            json.set_str(o, "plan", jstr(lic, "plan"))
+            json.set_str(o, "name", jstr(lic, "name"))
+            json.set_str(o, "device_id", jstr(lic, "device_id"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database lisensi tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_license_admin(req: Request) -> Response {
+    let b = body_json(req)
+    let secret = jstr(b, "secret").trim()
+    let want = env_or("EXFLOW_ADMIN_SECRET", "")
+    if want.len() == 0 { return fail(403, "admin_off", "Set EXFLOW_ADMIN_SECRET di engine untuk membuat kode") }
+    if secret != want { return fail(403, "forbidden", "Secret admin salah") }
+    let mut count = jint(b, "count")
+    if count <= 0 { count = 1 }
+    if count > 200 { count = 200 }
+    let plan = if jstr(b, "plan").len() > 0 { jstr(b, "plan") } else { "kelas" }
+    match lic_db() {
+        ok(d) => {
+            let out = json.list()
+            for i in 0..count {
+                let doc = json.object()
+                let code = lic_new_code()
+                json.set_str(doc, "code", code)
+                json.set_str(doc, "plan", plan)
+                json.set_str(doc, "status", "unused")
+                json.set_str(doc, "device_id", "")
+                json.set_str(doc, "name", "")
+                json.set_int(doc, "created_at", time.now_ms())
+                db.insert(d, "licenses", doc)
+                let item = json.object()
+                json.set_str(item, "code", code)
+                json.push(out, item)
+            }
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set(o, "codes", out)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database lisensi tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_certificate(req: Request) -> Response {
+    let b = body_json(req)
+    let token = jstr(b, "token").trim()
+    let name = jstr(b, "name").trim()
+    let modules = jint(b, "modules")
+    if modules < 12 { return fail(400, "not_ready", "Sertifikat terbit setelah 12 dari 12 modul") }
+    match lic_db() {
+        ok(d) => {
+            let lic = lic_valid(d, token)
+            if json.len(lic) == 0 { return fail(401, "no_license", "Aktivasi lisensi dulu") }
+            let code = jstr(lic, "code")
+            let mut cert = json.object()
+            for row in db.all(d, "certificates") {
+                if jstr(row, "code") == code { cert = row }
+            }
+            if json.len(cert) == 0 {
+                cert = json.object()
+                json.set_str(cert, "code", code)
+                json.set_str(cert, "name", if name.len() > 0 { name } else { jstr(lic, "name") })
+                json.set_str(cert, "cert_id", "EXF-CERT-" + crypto.random_hex(4).slice(0, 8))
+                json.set_int(cert, "issued_at", time.now_ms())
+                db.insert(d, "certificates", cert)
+                db.flush(d)
+            }
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "cert_id", jstr(cert, "cert_id"))
+            json.set_str(o, "name", jstr(cert, "name"))
+            json.set_int(o, "issued_at", jint(cert, "issued_at"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database lisensi tidak bisa dibuka: " + e)
+    }
+}
+
+fn research_quota(token: str) -> Json {
+    let o = json.object()
+    json.set_bool(o, "ok", true)
+    json.set_int(o, "used", 0)
+    json.set_int(o, "limit", 20)
+    match lic_db() {
+        ok(d) => {
+            let lic = lic_valid(d, token)
+            if json.len(lic) == 0 {
+                json.set_bool(o, "ok", false)
+                json.set_str(o, "reason", "no_license")
+                return o
+            }
+            let day = time.iso8601(time.now_ms()).slice(0, 10)
+            let code = jstr(lic, "code")
+            let mut row = json.object()
+            for item in db.all(d, "license_usage") {
+                if jstr(item, "code") == code && jstr(item, "day") == day { row = item }
+            }
+            let used = jint(row, "count")
+            if used >= 20 {
+                json.set_bool(o, "ok", false)
+                json.set_str(o, "reason", "quota")
+                json.set_int(o, "used", used)
+                return o
+            }
+            if json.len(row) == 0 {
+                let doc = json.object()
+                json.set_str(doc, "code", code)
+                json.set_str(doc, "day", day)
+                json.set_int(doc, "count", 1)
+                db.insert(d, "license_usage", doc)
+            } else {
+                json.set_int(row, "count", used + 1)
+                db.update(d, "license_usage", jstr(row, "id"), row)
+            }
+            db.flush(d)
+            json.set_int(o, "used", used + 1)
+            return o
+        },
+        err(e) => {
+            json.set_bool(o, "ok", false)
+            json.set_str(o, "reason", "db")
+            return o
+        }
+    }
+}
+
 // ------------------------------------------------------------------ main ---
 fn main() -> int {
     let port = io.env("EXFLOW_PORT").unwrap_or("12001").to_int()
@@ -3341,8 +3646,13 @@ fn main() -> int {
     srv.post("/api/rooms/:id/message", h_room_message)
     srv.post("/api/rooms/:id/agent", h_room_agent)
     srv.post("/api/rooms/:id/role", h_room_role)
+    srv.post("/api/rooms/:id/cancel", h_room_cancel)
     srv.post("/api/rooms/:id/close", h_room_close)
     srv.static("/app/", "dist")
+    srv.post("/api/license/activate", h_license_activate)
+    srv.get("/api/license/check", h_license_check)
+    srv.post("/api/license/admin", h_license_admin)
+    srv.post("/api/certificate", h_certificate)
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)
     srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })

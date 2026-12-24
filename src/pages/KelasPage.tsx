@@ -12,9 +12,128 @@ import {
 import { MODULES, TRACKS, moduleById } from '../data/curriculum';
 import type { Module } from '../data/curriculum';
 import { PROMPT_TEMPLATES } from '../data/prompts';
+import { api } from '../lib/api';
+import { licenseName, licenseToken } from '../components/LicenseGate';
 import { useExFlow } from '../lib/store';
 import { CodeBlock, CopyButton, PromptBlock } from '../components/Code';
 import { Segmented } from '../components/Ui';
+
+function drawCertificate(name: string, certId: string, issuedAt: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1600;
+  canvas.height = 1120;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#050506';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(56, 56, canvas.width - 112, canvas.height - 112);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 30px Inter, system-ui, sans-serif';
+  ctx.fillText('EXFLOW', 120, 150);
+  ctx.fillStyle = '#8A8A93';
+  ctx.font = '500 18px Inter, system-ui, sans-serif';
+  ctx.fillText('VIBE CODING WORKSPACE', 120, 182);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 74px Inter, system-ui, sans-serif';
+  ctx.fillText('Sertifikat Kelulusan', 120, 340);
+
+  ctx.fillStyle = '#A1A1AA';
+  ctx.font = '400 26px Inter, system-ui, sans-serif';
+  ctx.fillText('Diberikan kepada', 120, 410);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 58px Inter, system-ui, sans-serif';
+  ctx.fillText(name, 120, 486);
+
+  ctx.fillStyle = '#A1A1AA';
+  ctx.font = '400 24px Inter, system-ui, sans-serif';
+  const body =
+    'telah menyelesaikan seluruh 12 modul Kelas Vibe Coding ExFlow,';
+  const body2 = 'termasuk alur proyek, prompt, agen, dan build aplikasi.';
+  ctx.fillText(body, 120, 560);
+  ctx.fillText(body2, 120, 598);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.beginPath();
+  ctx.moveTo(120, 700);
+  ctx.lineTo(1480, 700);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 24px Inter, system-ui, sans-serif';
+  ctx.fillText(certId, 120, 770);
+  ctx.fillStyle = '#6E6E78';
+  ctx.font = '400 20px Inter, system-ui, sans-serif';
+  ctx.fillText('ID Sertifikat', 120, 800);
+  ctx.fillText(new Date(issuedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }), 120, 848);
+
+  ctx.fillStyle = '#30D158';
+  ctx.font = '600 22px Inter, system-ui, sans-serif';
+  ctx.fillText('TERVERIFIKASI', 120, 940);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(1330, 830, 96, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 26px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('EXFLOW', 1330, 820);
+  ctx.fillStyle = '#8A8A93';
+  ctx.font = '400 18px Inter, system-ui, sans-serif';
+  ctx.fillText('12 / 12 MODUL', 1330, 852);
+  return canvas;
+}
+
+function CertificateButton({ name }: { name: string }) {
+  const { notify } = useExFlow();
+  const [busy, setBusy] = useState(false);
+  const [issued, setIssued] = useState<{ cert_id: string; issued_at: number; name: string } | null>(null);
+
+  const issue = async () => {
+    setBusy(true);
+    try {
+      const res = await api.post<{ cert_id: string; issued_at: number; name: string }>('/certificate', {
+        token: licenseToken(),
+        name: name || licenseName(),
+        modules: 12,
+      });
+      setIssued(res);
+      const canvas = drawCertificate(res.name || name, res.cert_id, res.issued_at);
+      if (!canvas) throw new Error('Canvas tidak tersedia');
+      const link = document.createElement('a');
+      link.download = `${res.cert_id}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+      notify('Sertifikat diunduh');
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : 'Sertifikat gagal dibuat');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-[16px] bg-elevated px-3 py-2.5">
+      <p className="text-[11.5px] font-semibold text-ink">Kurikulum selesai 12/12</p>
+      <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
+        Sertifikat mencantumkan nama dan ID unik yang tersimpan di lisensi Anda.
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void issue()}
+        className="mt-2 w-full rounded-[10px] bg-ink py-2 text-[11.5px] font-semibold text-canvas disabled:opacity-40"
+      >
+        {busy ? 'Menyiapkan…' : issued ? 'Unduh ulang sertifikat (PNG)' : 'Unduh Sertifikat Kelulusan (PNG)'}
+      </button>
+    </div>
+  );
+}
 
 function ProgressCard({ done, percent }: { done: number; percent: number }) {
   return (
@@ -42,6 +161,7 @@ function ProgressCard({ done, percent }: { done: number; percent: number }) {
         Progres bertambah setelah kamu menjawab cek pemahaman dengan benar dan menekan
         <span className="text-ink"> Selesaikan</span>. Tersimpan di perangkat.
       </p>
+      {done >= MODULES.length && <CertificateButton name={licenseName()} />}
     </section>
   );
 }

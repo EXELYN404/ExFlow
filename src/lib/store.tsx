@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import { agentSocketUrl, researchSocketUrl, api, openExternal, previewUrl, saveExport } from './api';
 import { createZip } from './zip';
+import { licenseToken } from '../components/LicenseGate';
 import type {
   AgentConnection,
   AgentId,
@@ -660,7 +661,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
         socket.onopen = () => {
           setStreaming(true);
-          socket.send(JSON.stringify({ question: text, messages: history }));
+          socket.send(JSON.stringify({ question: text, messages: history, license_token: licenseToken() }));
         };
 
         socket.onmessage = (event) => {

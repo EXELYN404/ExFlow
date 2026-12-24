@@ -8,6 +8,7 @@ import { RuangPage } from './pages/RuangPage';
 import { BrandMark } from './components/Logos';
 import { Sheet, Toast } from './components/Ui';
 import { UpdateDialog } from './components/UpdateSheet';
+import { LicenseGate, licenseToken } from './components/LicenseGate';
 import {
   appVersion,
   canSelfUpdate,
@@ -76,7 +77,8 @@ function TabBar({
 }
 
 function Shell() {
-  const { active, selected, toast, projects, health } = useExFlow();
+  const [active, setActive] = useState(() => Boolean(licenseToken()));
+  const { active: activeProjects, selected, toast, projects, health } = useExFlow();
   const [tab, setTab] = useState<Tab>(() => {
     const query = new URLSearchParams(window.location.search).get('tab');
     return query === 'proyek' || query === 'agent' || query === 'ruang' ? query : 'kelas';
@@ -123,6 +125,10 @@ function Shell() {
     else url.searchParams.set('tab', tab);
     window.history.replaceState(null, '', url);
   }, [tab]);
+
+  if (!active) {
+    return <LicenseGate onActive={() => setActive(true)} />;
+  }
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
@@ -190,7 +196,7 @@ function Shell() {
         )}
       </main>
 
-      <TabBar tab={tab} onChange={setTab} badge={active.length} />
+      <TabBar tab={tab} onChange={setTab} badge={activeProjects.length} />
       <Toast message={toast} />
 
       <Sheet
@@ -272,7 +278,7 @@ function Shell() {
           </div>
           <div className="flex items-center justify-between rounded-[16px] bg-elevated px-3 py-2.5">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
-              <Package size={12} /> {projects.length} proyek · {active.length} aktif
+              <Package size={12} /> {projects.length} proyek · {activeProjects.length} aktif
             </span>
             <span className="text-[10px] text-silver">
               {selected ? selected.id : 'belum ada folder'}

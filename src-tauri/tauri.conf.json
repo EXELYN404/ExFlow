@@ -41,6 +41,9 @@
       "minSdkVersion": 24,
       "versionCode": 2,
       "autoIncrementVersionCode": false
+    },
+    "resources": {
+      "../dist/": "dist/"
     }
   }
 }

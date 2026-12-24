@@ -15,6 +15,7 @@ import {
 import { api } from '../lib/api';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
+import { CodeViewer, TaskBoard } from '../components/RoomPanels';
 import { RichText } from '../components/Code';
 import { Segmented } from '../components/Ui';
 import type { AgentId } from '../lib/types';
@@ -189,6 +190,7 @@ export function RuangPage() {
   const [agent, setAgent] = useState<AgentId>('kilo');
   const [modelOpen, setModelOpen] = useState(false);
   const [pane, setPane] = useState<'chat' | 'team' | 'live'>('chat');
+  const [right, setRight] = useState<'preview' | 'code' | 'tasks'>('preview');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -277,6 +279,16 @@ export function RuangPage() {
       setError(cause instanceof Error ? cause.message : 'Pesan gagal dikirim');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const cancelRun = async () => {
+    if (!identity || !data) return;
+    try {
+      await api.post(`/rooms/${data.room.id}/cancel`, { user_id: identity.id });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Gagal menghentikan agen');
     }
   };
 
@@ -630,19 +642,36 @@ export function RuangPage() {
   );
 
   const live = (
-    <div className="flex min-h-0 flex-1 flex-col p-2.5">
-      <iframe
-        title="Live preview"
-        src={`/preview/${data.room.project_id}/index.html`}
-        className="min-h-0 w-full flex-1 rounded-[12px] border-0 bg-white"
+    <div className="flex min-h-0 flex-1 flex-col p-2">
+      <Segmented
+        value={right}
+        onChange={setRight}
+        options={[
+          { value: 'preview', label: 'Preview' },
+          { value: 'code', label: 'Kode' },
+          { value: 'tasks', label: 'Tugas' },
+        ]}
       />
-      <button
-        type="button"
-        onClick={() => void load()}
-        className="mt-2 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
-      >
-        <RefreshCw size={10} /> Muat ulang
-      </button>
+      <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
+        {right === 'preview' && (
+          <>
+            <iframe
+              title="Live preview"
+              src={`/preview/${data.room.project_id}/index.html`}
+              className="min-h-0 w-full flex-1 rounded-[12px] border-0 bg-white"
+            />
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="mt-1.5 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
+            >
+              <RefreshCw size={10} /> Muat ulang
+            </button>
+          </>
+        )}
+        {right === 'code' && <CodeViewer projectId={data.room.project_id} />}
+        {right === 'tasks' && <TaskBoard projectId={data.room.project_id} />}
+      </div>
     </div>
   );
 
@@ -661,11 +690,21 @@ export function RuangPage() {
               {data.room.project_id} · {data.members.length} anggota · {role}
             </p>
           </div>
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              data.queue.some((item) => item.status === 'running') ? 'bg-warn' : 'bg-success'
-            }`}
-          />
+          {data.queue.some((item) => item.status === 'running') && writable ? (
+            <button
+              type="button"
+              onClick={() => void cancelRun()}
+              className="rounded-full bg-danger/15 px-2 py-0.5 text-[9.5px] font-semibold text-danger"
+            >
+              Hentikan
+            </button>
+          ) : (
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                data.queue.some((item) => item.status === 'running') ? 'bg-warn' : 'bg-success'
+              }`}
+            />
+          )}
         </div>
 
         <div className="min-h-0 flex-1 lg:hidden">
