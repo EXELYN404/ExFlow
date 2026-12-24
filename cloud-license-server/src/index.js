@@ -45,7 +45,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const PROVIDERS = [
   { id: 'gemini', key: 'GEMINI_API_KEY', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', models: ['gemini-2.0-flash', 'gemini-1.5-flash'] },
-  { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', models: ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.3-nemotron-super-49b-v1'] },
+  { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', models: ['qwen/qwen4-35b-a3b', 'nvidia/nemotron-3.5-lightning-30b-a3b'] },
   { id: 'openrouter', key: 'OPENROUTER_API_KEY', endpoint: 'https://openrouter.ai/api/v1/chat/completions', models: ['meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-r1:free', 'google/gemma-3-27b-it:free'] },
   { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] },
 ];
@@ -86,14 +86,16 @@ async function agentProxy(request, env) {
         const res = await fetch(provider.endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-          body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 1024 }),
+          body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 2048 }),
         });
         if (!res.ok) {
           errors.push(`${provider.id}/${model}:${res.status}`);
           continue;
         }
         const data = await res.json();
-        const answer = data?.choices?.[0]?.message?.content ?? '';
+        // Reasoning models put the visible answer in content, or only reasoning when truncated.
+        const message = data?.choices?.[0]?.message ?? {};
+        const answer = (message.content || message.reasoning_content || '').trim();
         if (!answer) {
           errors.push(`${provider.id}/${model}:empty`);
           continue;
