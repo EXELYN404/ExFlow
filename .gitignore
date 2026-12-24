@@ -26,3 +26,4 @@ tsconfig.tsbuildinfo
 *.aab
 *.apk
 src-tauri/gen/android/key.properties
+.openhands/
