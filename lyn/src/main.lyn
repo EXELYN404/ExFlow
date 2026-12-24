@@ -1,0 +1,2117 @@
+// ExFlow engine — real projects on disk, real agent runs, zero mock data.
+// Compiled with Lyn 1.3.0 into a native sidecar the Tauri host runs locally.
+import std.io
+import std.fs
+import std.json
+import std.crypto
+import std.http
+import std.time
+import std.process
+import std.regex
+
+const APP_NAME: str = "ExFlow"
+const ENGINE: str = "lyn 1.3.0"
+const WORKSPACE: str = "workspace"
+const CONF_DIR: str = ".exflow"
+const CONF_FILE: str = ".exflow/config.json"
+const PROGRESS_FILE: str = ".exflow/progress.json"
+const MAX_ROUNDS: int = 5
+
+let mut boot_ms: int = time.now_ms()
+let mut active_port: int = 12001
+let ws_ready: bool = fs.mkdir(WORKSPACE).unwrap_or(false)
+let conf_ready: bool = fs.mkdir(CONF_DIR).unwrap_or(false)
+
+// ---------------------------------------------------------------- utils ---
+fn bstr(v: bool) -> str { return if v { "true" } else { "false" } }
+
+fn jstr(o: Json, k: str) -> str { return json.get_str(o, k).unwrap_or("") }
+fn jint(o: Json, k: str) -> int { return json.get_int(o, k).unwrap_or(0) }
+fn jbool(o: Json, k: str) -> bool { return json.get_bool(o, k).unwrap_or(false) }
+
+fn body_json(req: Request) -> Json {
+    return json.parse_or(req.body, json.object())
+}
+
+fn ok_json(body: str) -> Response {
+    return http.json(200, body)
+}
+
+fn fail(code: int, error: str, message: str) -> Response {
+    let o = json.object()
+    json.set_str(o, "error", error)
+    json.set_str(o, "message", message)
+    return http.json(code, json.encode(o))
+}
+
+fn slugify(s: str) -> str {
+    let lower = s.lower().trim()
+    let mut out = ""
+    let mut dash = false
+    for i in 0..lower.len() {
+        let c = lower.slice(i, i + 1)
+        let is_alpha = c >= "a" && c <= "z"
+        let is_num = c >= "0" && c <= "9"
+        if is_alpha || is_num {
+            out = out + c
+            dash = false
+        } else if !dash && out.len() > 0 {
+            out = out + "-"
+            dash = true
+        }
+    }
+    if out.len() > 0 && out.slice(out.len() - 1, out.len()) == "-" {
+        out = out.slice(0, out.len() - 1)
+    }
+    if out.len() == 0 { return "proyek" }
+    return out
+}
+
+fn ensure_dir(p: str) -> void {
+    if !fs.exists(p) { let r = fs.mkdir(p) }
+}
+
+fn put(root: str, rel: str, content: str) -> int {
+    match fs.write(root + "/" + rel, content) {
+        ok(v) => return 1,
+        err(e) => return 0
+    }
+}
+
+fn ensure_parent(root: str, rel: str) -> void {
+    let parts = rel.split("/")
+    if parts.len() < 2 { return }
+    let mut cur = root
+    for i in 0..parts.len() - 1 {
+        cur = cur + "/" + parts[i]
+        ensure_dir(cur)
+    }
+}
+
+fn valid_id(id: str) -> bool {
+    if id.len() == 0 { return false }
+    if id.contains("..") || id.contains("/") || id.contains("\\") { return false }
+    return true
+}
+
+fn mask_key(k: str) -> str {
+    if k.len() == 0 { return "" }
+    if k.len() <= 10 { return "••••" }
+    return k.slice(0, 6) + "••••" + k.slice(k.len() - 4, k.len())
+}
+
+// -------------------------------------------------------------- projects ---
+fn project_root(id: str) -> str { return WORKSPACE + "/" + id }
+
+fn read_meta(id: str) -> Option<Json> {
+    match fs.read(project_root(id) + "/project.json") {
+        ok(t) => {
+            match json.decode(t) {
+                ok(v) => return some(v),
+                err(e) => return none
+            }
+        },
+        err(e) => return none
+    }
+}
+
+fn count_files(path: str, depth: int) -> int {
+    if depth > 8 { return 0 }
+    let mut n = 0
+    match fs.list(path) {
+        ok(names) => {
+            for name in names {
+                if name != "." && name != ".." && name != "project.json" && name != ".git" {
+                    let full = path + "/" + name
+                    match fs.list(full) {
+                        ok(inner) => { n = n + count_files(full, depth + 1) },
+                        err(e) => { n = n + 1 }
+                    }
+                }
+            }
+        },
+        err(e) => { return 0 }
+    }
+    return n
+}
+
+fn build_tree(path: str, rel: str, name: str, depth: int) -> Json {
+    let node = json.object()
+    json.set_str(node, "name", name)
+    json.set_str(node, "path", rel)
+    match fs.list(path) {
+        err(e) => {
+            let content = fs.read(path).unwrap_or("")
+            json.set_str(node, "type", "file")
+            json.set_int(node, "size", content.len())
+        },
+        ok(names) => {
+            json.set_str(node, "type", "dir")
+            let kids = json.list()
+            for n in names {
+                if depth < 6 && n != "." && n != ".." && n != "node_modules" && n != ".git" && n != "project.json" {
+                    let child_rel = if rel.len() == 0 { n } else { rel + "/" + n }
+                    json.push(kids, build_tree(path + "/" + n, child_rel, n, depth + 1))
+                }
+            }
+            json.set(node, "children", kids)
+        }
+    }
+    return node
+}
+
+fn tree_text(node: Json, indent: str) -> str {
+    if jstr(node, "type") == "file" {
+        return indent + jstr(node, "name") + "\n"
+    }
+    let mut out = indent + jstr(node, "name") + "/\n"
+    for child in json.get_list(node, "children") {
+        out = out + tree_text(child, indent + "  ")
+    }
+    return out
+}
+
+fn collect_files(path: str, rel: str) -> Json {
+    let out = json.list()
+    match fs.list(path) {
+        err(e) => { },
+        ok(names) => {
+            for n in names {
+                if n != "." && n != ".." && n != "project.json" && n != ".git" && n != "node_modules" {
+                    let child_rel = if rel.len() == 0 { n } else { rel + "/" + n }
+                    let full = path + "/" + n
+                    match fs.list(full) {
+                        ok(inner) => {
+                            let nested = collect_files(full, child_rel)
+                            for item in json.get_list(nested, "files") {
+                                json.push(out, item)
+                            }
+                        },
+                        err(e) => {
+                            let content = fs.read(full).unwrap_or("")
+                            let f = json.object()
+                            json.set_str(f, "path", child_rel)
+                            json.set_str(f, "content", content)
+                            json.set_int(f, "size", content.len())
+                            json.push(out, f)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let wrap = json.object()
+    json.set(wrap, "files", out)
+    return wrap
+}
+
+fn remove_tree(path: str) -> void {
+    match fs.list(path) {
+        err(e) => { let r = fs.remove(path) },
+        ok(names) => {
+            for n in names {
+                if n != "." && n != ".." { remove_tree(path + "/" + n) }
+            }
+            let r = fs.remove(path)
+        }
+    }
+}
+
+fn project_public(id: str, meta: Json) -> Json {
+    let o = json.object()
+    json.set_str(o, "id", id)
+    json.set_str(o, "name", jstr(meta, "name"))
+    json.set_str(o, "owner", jstr(meta, "owner"))
+    json.set_str(o, "stack", jstr(meta, "stack"))
+    json.set_str(o, "brief", jstr(meta, "brief"))
+    json.set_str(o, "status", jstr(meta, "status"))
+    json.set_int(o, "created", jint(meta, "created"))
+    json.set_int(o, "updated", jint(meta, "updated"))
+    json.set_int(o, "runs", jint(meta, "runs"))
+    json.set_int(o, "files", count_files(project_root(id), 0))
+    return o
+}
+
+fn list_projects() -> Json {
+    let out = json.list()
+    match fs.list(WORKSPACE) {
+        ok(names) => {
+            for n in names {
+                if n != "." && n != ".." {
+                    if fs.exists(project_root(n) + "/project.json") {
+                        match read_meta(n) {
+                            some(m) => json.push(out, project_public(n, m)),
+                            none => { }
+                        }
+                    }
+                }
+            }
+        },
+        err(e) => { }
+    }
+    return out
+}
+
+fn touch_project(id: str, add_run: bool) -> void {
+    match read_meta(id) {
+        some(m) => {
+            json.set_int(m, "updated", time.now_ms())
+            if add_run { json.set_int(m, "runs", jint(m, "runs") + 1) }
+            json.set_int(m, "files", count_files(project_root(id), 0))
+            let saved = fs.write(project_root(id) + "/project.json", json.encode(m))
+        },
+        none => { }
+    }
+}
+
+// -------------------------------------------------------------- scaffold ---
+fn tpl_index() -> str {
+    return r##"<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>__NAME__</title>
+<link rel="stylesheet" href="styles/app.css" />
+</head>
+<body>
+<header class="bar">
+  <span class="brand">__NAME__</span>
+  <span class="tag">__OWNER__</span>
+</header>
+<main class="wrap">
+  <p class="eyebrow">Proyek baru</p>
+  <h1>__NAME__</h1>
+  <p class="lede">__BRIEF__</p>
+  <button id="cta" class="cta" type="button">Mulai</button>
+  <p id="out" class="out" aria-live="polite"></p>
+</main>
+<script src="scripts/app.js"></script>
+</body>
+</html>
+"##
+}
+
+fn tpl_css() -> str {
+    return r##":root {
+  --ink: #0f1115;
+  --muted: #5b6270;
+  --line: #e6e8ec;
+  --canvas: #f6f7f9;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.brand { font-weight: 650; letter-spacing: -0.01em; }
+.tag { font-size: 12px; color: var(--muted); }
+.wrap { max-width: 640px; margin: 0 auto; padding: 32px 18px 64px; }
+.eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 11px;
+  background: #fff;
+}
+h1 { font-size: 34px; line-height: 1.1; letter-spacing: -0.03em; margin: 16px 0 10px; }
+.lede { color: var(--muted); line-height: 1.6; margin: 0 0 22px; }
+.cta {
+  border: 0;
+  background: var(--ink);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 560;
+  padding: 12px 20px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.out { margin-top: 18px; color: var(--muted); font-size: 14px; }
+"##
+}
+
+fn tpl_js() -> str {
+    return r##"const button = document.getElementById("cta");
+const out = document.getElementById("out");
+
+if (button && out) {
+  button.addEventListener("click", () => {
+    out.textContent = "Berjalan sejak " + new Date().toLocaleTimeString("id-ID");
+  });
+}
+"##
+}
+
+fn tpl_readme() -> str {
+    return r##"# __NAME__
+
+Proyek ExFlow milik __OWNER__.
+
+## Brief
+__BRIEF__
+
+## Menjalankan
+Buka `index.html` langsung di browser, atau jalankan server statis apa pun
+di folder ini. Semua aset lokal, tanpa CDN.
+
+## Struktur
+- `index.html` — halaman utama
+- `styles/app.css` — gaya
+- `scripts/app.js` — logika
+- `assets/` — gambar dan ikon
+"##
+}
+
+fn write_base_files(id: str, name: str, owner: str, brief: str) -> int {
+    let root = project_root(id)
+    ensure_dir(root)
+    ensure_dir(root + "/styles")
+    ensure_dir(root + "/scripts")
+    ensure_dir(root + "/assets")
+    let mut n = 0
+    n = n + put(root, "index.html", tpl_index().replace("__NAME__", name).replace("__OWNER__", owner).replace("__BRIEF__", brief))
+    n = n + put(root, "styles/app.css", tpl_css())
+    n = n + put(root, "scripts/app.js", tpl_js())
+    n = n + put(root, "README.md", tpl_readme().replace("__NAME__", name).replace("__OWNER__", owner).replace("__BRIEF__", brief))
+    n = n + put(root, ".gitignore", "node_modules/\n.DS_Store\n")
+    n = n + put(root, "assets/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"16\" fill=\"#0f1115\"/><path d=\"M18 46V18h9l5 10 5-10h9v28h-8V30l-6 12-6-12v16z\" fill=\"#fff\"/></svg>")
+    return n
+}
+
+// -------------------------------------------------------------- settings ---
+fn load_conf() -> Json {
+    match fs.read(CONF_FILE) {
+        ok(t) => return json.parse_or(t, json.object()),
+        err(e) => return json.object()
+    }
+}
+
+fn save_conf(c: Json) -> bool {
+    match fs.write(CONF_FILE, json.encode(c)) {
+        ok(v) => return true,
+        err(e) => return false
+    }
+}
+
+fn nvidia_key() -> str {
+    let env_key = io.env("NVIDIA_API_KEY").unwrap_or("").trim()
+    if env_key.len() > 0 { return env_key }
+    let c = load_conf()
+    let saved = jstr(c, "nvidia_api_key").trim()
+    if saved.len() > 0 { return saved }
+    if jstr(c, "provider").trim() == "nvidia" { return jstr(c, "api_key").trim() }
+    return ""
+}
+
+fn provider_base(p: str) -> str {
+    if p == "openrouter" { return "https://openrouter.ai/api/v1" }
+    if p == "nvidia" { return "https://integrate.api.nvidia.com/v1" }
+    if p == "gemini" { return "https://generativelanguage.googleapis.com/v1beta/openai" }
+    if p == "opencode" { return "https://opencode.ai/zen/v1" }
+    if p == "free" { return free_base() }
+    return ""
+}
+
+fn base_for(c: Json) -> str {
+    let provider = conf_provider(c)
+    let custom = jstr(c, "base_url").trim()
+    if provider == "custom" && custom.len() > 0 { return custom }
+    let builtin = provider_base(provider)
+    if builtin.len() > 0 { return builtin }
+    return custom
+}
+
+fn auth_headers(key: str) -> Map<str, str> {
+    let h: Map<str, str> = map()
+    if key.len() > 0 { h.set("Authorization", "Bearer " + key) }
+    h.set("Content-Type", "application/json")
+    h.set("Accept", "application/json")
+    h.set("HTTP-Referer", "https://exflow.app")
+    h.set("X-Title", "ExFlow")
+    return h
+}
+
+fn public_conf() -> str {
+    let c = load_conf()
+    let key = jstr(c, "api_key").trim()
+    let o = json.object()
+    json.set_str(o, "provider", jstr(c, "provider"))
+    json.set_str(o, "base_url", base_for(c))
+    json.set_str(o, "model", jstr(c, "model"))
+    json.set_str(o, "agent", jstr(c, "agent"))
+    json.set_bool(o, "has_key", key.len() > 0)
+    json.set_str(o, "key_masked", mask_key(key))
+    json.set_bool(o, "connected", jbool(c, "test_ok") && key.len() > 0)
+    json.set_str(o, "last_error", jstr(c, "test_error"))
+    json.set_int(o, "last_test_at", jint(c, "test_at"))
+    json.set_bool(o, "nvidia_connected", nvidia_key().len() > 0)
+    json.set_str(o, "nvidia_key_masked", mask_key(jstr(c, "nvidia_api_key")))
+    json.set_str(o, "nvidia_model", jstr(c, "nvidia_model"))
+    return json.encode(o)
+}
+
+fn models_from(body: str) -> Json {
+    let parsed = json.parse_or(body, json.object())
+    let ids = json.list()
+    for item in json.get_list(parsed, "data") {
+        if json.len(ids) < 300 {
+            let id = json.get_str(item, "id").unwrap_or("")
+            if id.len() > 0 {
+                let entry = json.object()
+                json.set_str(entry, "id", id)
+                json.push(ids, entry)
+            }
+        }
+    }
+    return ids
+}
+
+// -------------------------------------------------------------- progress ---
+fn progress_json(ids: List<Json>) -> str {
+    let mut body = r#"{"modules":["#
+    let mut n = 0
+    for item in ids {
+        let id = json.get_str(item, "id").unwrap_or("")
+        if id.len() > 0 {
+            if n > 0 { body = body + "," }
+            body = body + r#"{"id":""# + id + r#""}"#
+            n = n + 1
+        }
+    }
+    return body + "]}"
+}
+
+fn h_progress_get(req: Request) -> Response {
+    let mut raw = ""
+    match fs.read(PROGRESS_FILE) {
+        ok(t) => { raw = t },
+        err(e) => { }
+    }
+    let doc = json.parse_or(raw, json.object())
+    return http.json(200, progress_json(json.get_list(doc, "modules")))
+}
+
+fn h_progress_save(req: Request) -> Response {
+    let body = body_json(req)
+    let keep = json.list()
+    let mut n = 0
+    for item in json.get_list(body, "modules") {
+        if n < 64 {
+            let id = json.get_str(item, "id").unwrap_or("")
+            if id.len() > 0 {
+                let entry = json.object()
+                json.set_str(entry, "id", id)
+                json.push(keep, entry)
+                n = n + 1
+            }
+        }
+    }
+    let doc = json.object()
+    json.set(doc, "modules", keep)
+    match fs.write(PROGRESS_FILE, json.encode(doc)) {
+        ok(v) => { },
+        err(e) => return fail(500, "progress_write", "Gagal menyimpan progres")
+    }
+    return http.json(200, progress_json(json.get_list(doc, "modules")))
+}
+
+// ----------------------------------------------------------------- agent ---
+fn agent_label(a: str) -> str {
+    if a == "opencode" { return "OpenCode" }
+    if a == "forge" { return "Forge" }
+    return "Kilo"
+}
+
+fn tool_rules() -> str {
+    return r##"CARA KERJA
+- Kamu mengubah proyek nyata di disk lewat blok alat.
+- Untuk setiap file, balas dengan blok alat dan isi file LENGKAP (tanpa potongan, tanpa TODO, tanpa placeholder).
+- Format alat:
+
+<tool name="write_file" path="index.html">
+ISI FILE LENGKAP
+</tool>
+
+- Alat lain: read_file, list_dir, make_dir, delete_file.
+- Path relatif terhadap folder proyek, tanpa garis miring di depan, tanpa dua titik.
+- Website statis: index.html, styles/app.css, scripts/app.js, aset di assets/.
+- Tanpa CDN, tanpa framework eksternal, semua aset lokal.
+- Setelah blok alat selesai, tulis ringkasan singkat dalam bahasa Indonesia.
+- Jika brief sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
+}
+
+fn system_prompt(agent: str, id: str) -> str {
+    let meta = read_meta(id).unwrap_or(json.object())
+    let name = jstr(meta, "name")
+    let owner = jstr(meta, "owner")
+    let brief = jstr(meta, "brief")
+    let tree = tree_text(build_tree(project_root(id), "", name, 0), "")
+    let head = "Kamu adalah " + agent_label(agent) + ", agen coding di ExFlow (vibe coding workspace untuk tim pemula)."
+    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules()
+}
+
+fn ws_send(ws: WebSocket, payload: str) -> void {
+    let r = ws.send(payload)
+}
+
+fn agent_event(ws: WebSocket, kind: str, text: str) -> void {
+    let o = json.object()
+    json.set_str(o, "t", kind)
+    json.set_str(o, "text", text)
+    ws_send(ws, json.encode(o))
+}
+
+fn tool_event(ws: WebSocket, name: str, path: str, ok: bool, detail: str) -> void {
+    let o = json.object()
+    json.set_str(o, "t", "tool")
+    json.set_str(o, "name", name)
+    json.set_str(o, "path", path)
+    json.set_bool(o, "ok", ok)
+    let short = if detail.len() > 400 { detail.slice(0, 400) + "..." } else { detail }
+    json.set_str(o, "detail", short)
+    ws_send(ws, json.encode(o))
+}
+
+fn chat_msg(role: str, content: str) -> Json {
+    let m = json.object()
+    json.set_str(m, "role", role)
+    json.set_str(m, "content", content)
+    return m
+}
+
+fn attr(head: str, key: str) -> str {
+    let needle = key + "=\""
+    let i = head.index_of(needle)
+    if i < 0 { return "" }
+    let from = head.slice(i + needle.len(), head.len())
+    let j = from.index_of("\"")
+    if j < 0 { return "" }
+    return from.slice(0, j)
+}
+
+fn run_tool(root: str, name: str, path: str, body: str) -> Json {
+    let out = json.object()
+    json.set_str(out, "tool", name)
+    json.set_str(out, "path", path)
+    let p = path.trim().replace("\\", "/")
+    if p.len() == 0 || p.starts_with("/") || p.contains("..") {
+        json.set_bool(out, "ok", false)
+        json.set_str(out, "detail", "Path tidak valid")
+        return out
+    }
+    let full = root + "/" + p
+    if name == "write_file" {
+        ensure_parent(root, p)
+        match fs.write(full, body) {
+            ok(v) => {
+                json.set_bool(out, "ok", true)
+                json.set_str(out, "detail", body.len().to_str() + " byte ditulis")
+            },
+            err(e) => {
+                json.set_bool(out, "ok", false)
+                json.set_str(out, "detail", e)
+            }
+        }
+        return out
+    }
+    if name == "read_file" {
+        match fs.read(full) {
+            ok(t) => {
+                json.set_bool(out, "ok", true)
+                json.set_str(out, "detail", t)
+            },
+            err(e) => {
+                json.set_bool(out, "ok", false)
+                json.set_str(out, "detail", e)
+            }
+        }
+        return out
+    }
+    if name == "list_dir" {
+        match fs.list(full) {
+            ok(names) => {
+                let mut joined = ""
+                for n in names {
+                    if n != "." && n != ".." {
+                        if joined.len() > 0 { joined = joined + ", " }
+                        joined = joined + n
+                    }
+                }
+                json.set_bool(out, "ok", true)
+                json.set_str(out, "detail", joined)
+            },
+            err(e) => {
+                json.set_bool(out, "ok", false)
+                json.set_str(out, "detail", e)
+            }
+        }
+        return out
+    }
+    if name == "make_dir" {
+        ensure_dir(full)
+        json.set_bool(out, "ok", fs.exists(full))
+        json.set_str(out, "detail", "Folder siap")
+        return out
+    }
+    if name == "delete_file" {
+        let r = fs.remove(full)
+        json.set_bool(out, "ok", !fs.exists(full))
+        json.set_str(out, "detail", "File dihapus")
+        return out
+    }
+    json.set_bool(out, "ok", false)
+    json.set_str(out, "detail", "Alat tidak dikenal: " + name)
+    return out
+}
+
+fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
+    let root = project_root(id)
+    let results = json.list()
+    let mut count = 0
+    let mut rest = content
+    for guard in 0..8 {
+        let open = rest.index_of("<tool ")
+        if open < 0 { break }
+        let after = rest.slice(open, rest.len())
+        let gt = after.index_of(">")
+        if gt < 0 { break }
+        let close = after.index_of("</tool>")
+        if close < 0 { break }
+        let head = after.slice(0, gt)
+        let body = after.slice(gt + 1, close)
+        let name = attr(head, "name")
+        let path = attr(head, "path")
+        let res = run_tool(root, name, path, body)
+        let ok = jbool(res, "ok")
+        tool_event(ws, name, path, ok, jstr(res, "detail"))
+        json.push(results, res)
+        if ok { count = count + 1 }
+        rest = after.slice(close + 7, after.len())
+    }
+    let out = json.object()
+    json.set_int(out, "count", count)
+    json.set(out, "results", results)
+    return out
+}
+
+fn results_text(results: Json) -> str {
+    let mut out = "HASIL ALAT:\n"
+    for r in json.get_list(results, "results") {
+        let ok = if jbool(r, "ok") { "ok" } else { "gagal" }
+        out = out + "- " + jstr(r, "tool") + " " + jstr(r, "path") + ": " + ok
+        let detail = jstr(r, "detail")
+        if detail.len() > 0 {
+            let short = if detail.len() > 1200 { detail.slice(0, 1200) + "..." } else { detail }
+            out = out + " - " + short
+        }
+        out = out + "\n"
+    }
+    return out
+}
+
+fn run_agent(ws: WebSocket, raw: str) -> int {
+    let req = json.parse_or(raw, json.object())
+    let id = jstr(req, "project").trim()
+    let prompt = jstr(req, "prompt").trim()
+    let agent = jstr(req, "agent").trim()
+    if !valid_id(id) {
+        agent_event(ws, "error", "ID proyek tidak valid")
+        return 0
+    }
+    if !fs.exists(project_root(id) + "/project.json") {
+        agent_event(ws, "error", "Proyek tidak ditemukan di disk")
+        return 0
+    }
+    if prompt.len() == 0 {
+        agent_event(ws, "error", "Tulis dulu permintaan untuk agen")
+        return 0
+    }
+    let conf = load_conf()
+    let key = jstr(conf, "api_key").trim()
+    let provider = conf_provider(conf)
+    if key.len() == 0 && provider != "free" && provider != "custom" {
+        agent_event(ws, "error", "Hubungkan akun dulu atau pakai mode gratis lewat tombol koneksi.")
+        return 0
+    }
+    let base = base_for(conf)
+    if base.len() == 0 {
+        agent_event(ws, "error", "Rute model belum siap. Buka koneksi model lalu pilih mode gratis atau login.")
+        return 0
+    }
+    let model = model_for(conf)
+    if model.len() == 0 {
+        agent_event(ws, "error", "Model belum tersedia untuk rute ini.")
+        return 0
+    }
+    let headers = auth_headers(key)
+    let msgs = json.list()
+    json.push(msgs, chat_msg("system", system_prompt(agent, id)))
+    json.push(msgs, chat_msg("user", prompt))
+    agent_event(ws, "start", "Agen " + agent_label(agent) + " mulai bekerja dengan " + model)
+    let mut touched = 0
+    for round in 0..MAX_ROUNDS {
+        agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + ")")
+        let body = json.object()
+        json.set_str(body, "model", model)
+        json.set(body, "messages", msgs)
+        json.set_bool(body, "stream", false)
+        let res = http.post(base + "/chat/completions", json.encode(body), headers)
+        let mut failed = false
+        match res {
+            err(e) => {
+                agent_event(ws, "error", "Gagal menghubungi provider: " + e)
+                failed = true
+            },
+            ok(r) => {
+                let status = r.status()
+                if status != 200 {
+                    let text = r.text()
+                    let short = if text.len() > 300 { text.slice(0, 300) + "..." } else { text }
+                    agent_event(ws, "error", "Provider menolak permintaan (HTTP " + status.to_str() + "): " + short)
+                    failed = true
+                } else {
+                    let parsed = json.parse_or(r.text(), json.object())
+                    let content = json.get(parsed, "choices.0.message.content").unwrap_or("").trim()
+                    if content.len() == 0 {
+                        agent_event(ws, "error", "Model mengembalikan jawaban kosong")
+                        failed = true
+                    } else {
+                        json.push(msgs, chat_msg("assistant", content))
+                        agent_event(ws, "message", content)
+                        let run = exec_tools(ws, id, content)
+                        let count = jint(run, "count")
+                        touched = touched + count
+                        if count == 0 {
+                            touch_project(id, true)
+                            agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
+                            return 0
+                        }
+                        json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
+                    }
+                }
+            }
+        }
+        if failed {
+            touch_project(id, true)
+            agent_event(ws, "done", "Berhenti karena error.")
+            return 0
+        }
+    }
+    touch_project(id, true)
+    agent_event(ws, "done", "Batas " + MAX_ROUNDS.to_str() + " langkah tercapai. " + touched.to_str() + " file berubah.")
+    return 0
+}
+
+
+// ------------------------------------------------------------ base64url ---
+const B64_ALPHA: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+fn hex_val(pair: str) -> int {
+    let hi = "0123456789abcdef".index_of(pair.substr(0, 1).lower())
+    let lo = "0123456789abcdef".index_of(pair.substr(1, 1).lower())
+    if hi < 0 { return 0 }
+    if lo < 0 { return 0 }
+    return hi * 16 + lo
+}
+
+fn b64url_hex(hex: str) -> str {
+    let mut out = ""
+    let n = hex.len() / 2
+    let mut i = 0
+    while i + 3 <= n {
+        let b0 = hex_val(hex.substr(i * 2, 2))
+        let b1 = hex_val(hex.substr((i + 1) * 2, 2))
+        let b2 = hex_val(hex.substr((i + 2) * 2, 2))
+        let v = b0 * 65536 + b1 * 256 + b2
+        out = out + B64_ALPHA.substr(v / 262144 % 64, 1)
+        out = out + B64_ALPHA.substr(v / 4096 % 64, 1)
+        out = out + B64_ALPHA.substr(v / 64 % 64, 1)
+        out = out + B64_ALPHA.substr(v % 64, 1)
+        i = i + 3
+    }
+    let rest = n - i
+    if rest == 1 {
+        let b0 = hex_val(hex.substr(i * 2, 2))
+        out = out + B64_ALPHA.substr(b0 / 4 % 64, 1)
+        out = out + B64_ALPHA.substr(b0 % 4 * 16 % 64, 1)
+    }
+    if rest == 2 {
+        let b0 = hex_val(hex.substr(i * 2, 2))
+        let b1 = hex_val(hex.substr((i + 1) * 2, 2))
+        let v = b0 * 256 + b1
+        out = out + B64_ALPHA.substr(v / 1024 % 64, 1)
+        out = out + B64_ALPHA.substr(v / 16 % 64, 1)
+        out = out + B64_ALPHA.substr(v % 16 * 4 % 64, 1)
+    }
+    return out
+}
+
+// ------------------------------------------------------------------- env ---
+fn load_dotenv() -> int {
+    let path = io.env("EXFLOW_ENV_FILE").unwrap_or(".env")
+    if !fs.exists(path) { return 0 }
+    let mut raw = ""
+    match fs.read(path) {
+        ok(t) => { raw = t },
+        err(e) => { return 0 }
+    }
+    let mut n = 0
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.len() == 0 { continue }
+        if t.starts_with("#") { continue }
+        let eq = t.index_of("=")
+        if eq <= 0 { continue }
+        let k = t.slice(0, eq).trim()
+        let mut v = t.slice(eq + 1, t.len()).trim()
+        if v.len() >= 2 {
+            if v.starts_with("\"") && v.ends_with("\"") {
+                v = v.slice(1, v.len() - 1)
+            }
+            if v.starts_with("'") && v.ends_with("'") {
+                v = v.slice(1, v.len() - 1)
+            }
+        }
+        if k.len() > 0 && v.len() > 0 && io.env(k).is_none() {
+            process.set_env(k, v)
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// ------------------------------------------------------------- providers ---
+fn conf_provider(c: Json) -> str {
+    let p = jstr(c, "provider").trim()
+    if p.len() == 0 { return "free" }
+    return p
+}
+
+fn env_or(k: str, d: str) -> str {
+    let v = io.env(k).unwrap_or("").trim()
+    if v.len() == 0 { return d }
+    return v
+}
+
+fn free_base() -> str { return env_or("EXFLOW_FREE_BASE", "https://opencode.ai/zen/v1") }
+fn free_model() -> str { return env_or("EXFLOW_FREE_MODEL", "big-pickle") }
+
+fn candidate_models(c: Json) -> List<str> {
+    let mut out: List<str> = []
+    let p = conf_provider(c)
+    let saved = jstr(c, "model").trim()
+    if p == "free" {
+        out.push(if saved.len() > 0 { saved } else { free_model() })
+        out.push("grok-code")
+        out.push("big-pickle")
+    } else if p == "nvidia" {
+        out.push(if saved.len() > 0 { saved } else { env_or("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct") })
+    } else if p == "openrouter" {
+        out.push(if saved.len() > 0 { saved } else { "openrouter/auto" })
+    } else if p == "gemini" {
+        out.push(if saved.len() > 0 { saved } else { "gemini-2.0-flash" })
+    } else if p == "opencode" {
+        out.push(if saved.len() > 0 { saved } else { "grok-code" })
+    } else if saved.len() > 0 {
+        out.push(saved)
+    }
+    return out
+}
+
+fn model_for(c: Json) -> str {
+    let models = candidate_models(c)
+    if models.len() > 0 { return models[0] }
+    return ""
+}
+
+fn key_for(c: Json) -> str { return jstr(c, "api_key").trim() }
+
+fn err_json(msg: str) -> Json {
+    let o = json.object()
+    json.set_bool(o, "ok", false)
+    json.set_str(o, "error", msg)
+    return o
+}
+
+fn rate_limited(res: Json) -> bool {
+    let status = jint(res, "status")
+    if status == 429 { return true }
+    if status >= 500 { return true }
+    return false
+}
+
+// ------------------------------------------------------------- completion ---
+fn call_chat_url(url: str, key: str, model: str, msgs: Json, max_tokens: int) -> Json {
+    let out = json.object()
+    json.set_str(out, "model", model)
+    let body = json.object()
+    json.set_str(body, "model", model)
+    json.set(body, "messages", msgs)
+    json.set_bool(body, "stream", false)
+    if max_tokens > 0 { json.set_int(body, "max_tokens", max_tokens) }
+    let headers = auth_headers(key)
+    match http.post(url, json.encode(body), headers) {
+        ok(r) => {
+            let status = r.status()
+            json.set_int(out, "status", status)
+            if status == 200 {
+                let parsed = json.parse_or(r.text(), json.object())
+                let content = json.get(parsed, "choices.0.message.content").unwrap_or("").trim()
+                if content.len() > 0 {
+                    json.set_bool(out, "ok", true)
+                    json.set_str(out, "content", content)
+                } else {
+                    json.set_str(out, "error", "Model mengembalikan jawaban kosong")
+                }
+            } else {
+                let text = r.text()
+                let short = if text.len() > 400 { text.slice(0, 400) } else { text }
+                json.set_str(out, "error", "HTTP " + status.to_str() + ": " + short)
+            }
+        },
+        err(e) => {
+            json.set_int(out, "status", 0)
+            json.set_str(out, "error", e)
+        }
+    }
+    return out
+}
+
+fn call_chat(base: str, key: str, model: str, msgs: Json, max_tokens: int) -> Json {
+    return call_chat_url(base + "/chat/completions", key, model, msgs, max_tokens)
+}
+
+fn free_fallbacks() -> List<str> {
+    let raw = env_or("EXFLOW_FREE_FALLBACKS", "https://text.pollinations.ai/openai|openai")
+    let mut out: List<str> = []
+    for part in raw.split(";") {
+        let t = part.trim()
+        if t.contains("|") { out.push(t) }
+    }
+    return out
+}
+
+fn chat_complete(c: Json, msgs: Json, max_tokens: int) -> Json {
+    let base = base_for(c)
+    if base.len() == 0 { return err_json("Rute model belum diatur") }
+    let key = key_for(c)
+    let models = candidate_models(c)
+    if models.len() == 0 { return err_json("Model belum dipilih") }
+    let mut last = err_json("Model tidak menjawab")
+    for m in models {
+        let res = call_chat(base, key, m, msgs, max_tokens)
+        if jbool(res, "ok") {
+            json.set_str(res, "provider", conf_provider(c))
+            return res
+        }
+        last = res
+    }
+    if conf_provider(c) == "free" {
+        for pair in free_fallbacks() {
+            let url = pair.split("|")[0].trim()
+            let model = pair.split("|")[1].trim()
+            let res = call_chat_url(url, "", model, msgs, max_tokens)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", "free fallback")
+                return res
+            }
+            last = res
+        }
+    }
+    return last
+}
+
+fn nvidia_models() -> List<str> {
+    let raw = env_or("NVIDIA_MODELS", "nvidia/nemotron-3.5-super-vl-120b-a12b,qwen/qwen4-35b-a3b,nvidia/nemotron-3.5-lightning-30b-a3b,z-ai/glm-5.3-flash,moonshotai/kimi-k3.1-pro,google/gemma-3-12b-it")
+    let mut out: List<str> = []
+    let saved = jstr(load_conf(), "nvidia_model").trim()
+    if saved.len() > 0 { out.push(saved) }
+    for part in raw.split(",") {
+        let t = part.trim()
+        if t.len() > 0 && !out.contains(t) { out.push(t) }
+    }
+    return out
+}
+
+fn nvidia_auth_failed(res: Json) -> bool {
+    let status = jint(res, "status")
+    if status == 401 || status == 403 { return true }
+    let msg = jstr(res, "error").lower()
+    return msg.contains("unauthorized") || msg.contains("invalid api key") || msg.contains("api key")
+}
+
+fn nvidia_catalog(key: str, base: str) -> List<str> {
+    let mut out: List<str> = []
+    match http.get(base + "/models", auth_headers(key)) {
+        ok(r) => {
+            if r.status() == 200 {
+                let parsed = json.parse_or(r.text(), json.object())
+                for item in json.get_list(parsed, "data") {
+                    let id = json.get_str(item, "id").unwrap_or("").trim()
+                    if id.len() == 0 { continue }
+                    let low = id.lower()
+                    if low.contains("embed") || low.contains("rerank") || low.contains("retriev") { continue }
+                    if low.contains("guard") || low.contains("safety") || low.contains("whisper") { continue }
+                    if low.contains("parakeet") || low.contains("diffusion") || low.contains("flux") { continue }
+                    if low.contains("esm") || low.contains("molmim") || low.contains("diffdock") { continue }
+                    if low.contains("alphafold") || low.contains("segformer") || low.contains("deform") { continue }
+                    if low.contains("video-detector") || low.contains("calibration") || low.contains("pii") { continue }
+                    if low.contains("decider") || low.contains("starcoder") || low.contains("cosmos") { continue }
+                    out.push(id)
+                }
+            }
+        },
+        err(e) => {}
+    }
+    return out
+}
+
+fn nvidia_pick_model(key: str, base: str) -> str {
+    let ids = nvidia_catalog(key, base)
+    for want in ["nemotron-3.5-super", "qwen4", "nemotron-3.5-lightning", "glm-5", "kimi", "gemma-3", "nemotron"] {
+        for id in ids {
+            if id.lower().contains(want) { return id }
+        }
+    }
+    if ids.len() > 0 { return ids[0] }
+    return ""
+}
+
+fn nvidia_complete(msgs: Json, max_tokens: int) -> Json {
+    let key = nvidia_key()
+    if key.len() == 0 { return err_json("NVIDIA_API_KEY belum diset") }
+    let base = env_or("NVIDIA_BASE", "https://integrate.api.nvidia.com/v1")
+    let mut last = err_json("NVIDIA tidak menjawab")
+    for m in nvidia_models() {
+        let res = call_chat(base, key, m, msgs, max_tokens)
+        if jbool(res, "ok") {
+            json.set_str(res, "model", m)
+            json.set_str(res, "provider", "nvidia")
+            return res
+        }
+        last = res
+        if nvidia_auth_failed(res) { return last }
+    }
+    return last
+}
+
+// ----------------------------------------------------------------- search ---
+let mut last_search_engine: str = ""
+
+fn url_encode(s: str) -> str {
+    let mut out = s.trim()
+    out = out.replace("%", "%25")
+    out = out.replace(" ", "%20")
+    out = out.replace("\n", "%20")
+    out = out.replace("&", "%26")
+    out = out.replace("=", "%3D")
+    out = out.replace("?", "%3F")
+    out = out.replace("#", "%23")
+    out = out.replace("+", "%2B")
+    out = out.replace("/", "%2F")
+    out = out.replace(":", "%3A")
+    out = out.replace("\"", "%22")
+    out = out.replace("'", "%27")
+    return out
+}
+
+fn between(s: str, a: str, b: str) -> str {
+    let i = s.index_of(a)
+    if i < 0 { return "" }
+    let rest = s.slice(i + a.len(), s.len())
+    let j = rest.index_of(b)
+    if j < 0 { return rest }
+    return rest.slice(0, j)
+}
+
+fn source_item(title: str, url: str, snippet: str) -> Json {
+    let item = json.object()
+    json.set_str(item, "title", title.trim())
+    json.set_str(item, "url", url.trim())
+    json.set_str(item, "snippet", snippet.trim())
+    return item
+}
+
+fn tavily_search(q: str) -> List<Json> {
+    let items: List<Json> = []
+    let key = io.env("TAVILY_API_KEY").unwrap_or("").trim()
+    if key.len() == 0 { return items }
+    let body = json.object()
+    json.set_str(body, "api_key", key)
+    json.set_str(body, "query", q)
+    json.set_int(body, "max_results", 5)
+    json.set_bool(body, "include_answer", false)
+    let headers: Map<str, str> = map()
+    headers.set("Content-Type", "application/json")
+    match http.post("https://api.tavily.com/search", json.encode(body), headers) {
+        ok(r) => {
+            if r.status() != 200 { return items }
+            let parsed = json.parse_or(r.text(), json.object())
+            for res in json.get_list(parsed, "results") {
+                let title = json.get_str(res, "title").unwrap_or("")
+                let url = json.get_str(res, "url").unwrap_or("")
+                let content = json.get_str(res, "content").unwrap_or("")
+                if url.len() > 0 { items.push(source_item(title, url, content)) }
+            }
+            if items.len() > 0 { last_search_engine = "tavily" }
+        },
+        err(e) => { }
+    }
+    return items
+}
+
+fn search_stop() -> List<str> {
+    return ["yang", "dan", "atau", "untuk", "dengan", "cara", "apa", "itu", "ini", "adalah", "dari", "pada", "di", "ke", "the", "and", "for", "how", "what", "with", "you", "your"]
+}
+
+fn search_keywords(q: str) -> List<str> {
+    let stop = search_stop()
+    let words: List<str> = []
+    for raw in q.lower().split(" ") {
+        let w = raw.replace("?", "").replace(",", "").replace(".", "").replace("!", "").replace(":", "").trim()
+        if w.len() >= 3 && !stop.contains(w) { words.push(w) }
+    }
+    return words
+}
+
+fn relevant_hit(item: Json, words: List<str>) -> bool {
+    if words.len() == 0 { return true }
+    let hay = (jstr(item, "title") + " " + jstr(item, "url")).lower()
+    for w in words {
+        if hay.contains(w) { return true }
+    }
+    return false
+}
+
+fn filter_hits(items: List<Json>, q: str) -> List<Json> {
+    let words = search_keywords(q)
+    let out: List<Json> = []
+    for item in items {
+        if relevant_hit(item, words) && out.len() < 5 { out.push(item) }
+    }
+    return out
+}
+
+fn strip_tags(text: str) -> str {
+    match regex.compile(r#"<[^>]*>"#) {
+        ok(re) => { return re.replace_all(text, "").trim() },
+        err(e) => { return text.trim() }
+    }
+}
+
+fn bing_search(q: str) -> List<Json> {
+    let items: List<Json> = []
+    let headers: Map<str, str> = map()
+    headers.set("Accept", "application/rss+xml, text/xml")
+    headers.set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+    match http.get("https://www.bing.com/search?format=rss&q=" + url_encode(q), headers) {
+        ok(r) => {
+            if r.status() != 200 { return items }
+            let xml = r.text()
+            for chunk in xml.split("<item>") {
+                if items.len() >= 5 { break }
+                let title = between(chunk, "<title>", "</title>")
+                let url = between(chunk, "<link>", "</link>")
+                let desc = strip_tags(between(chunk, "<description>", "</description>"))
+                let clean_title = strip_tags(title).replace("Bing: ", "")
+                if url.len() > 0 && clean_title.len() > 0 && !url.contains("/search?") && !url.contains("duckduckgo.com/") {
+                    items.push(source_item(clean_title, url, desc))
+                }
+            }
+            if items.len() > 0 { last_search_engine = "bing" }
+        },
+        err(e) => { }
+    }
+    return items
+}
+
+fn searx_search(q: str) -> List<Json> {
+    let items: List<Json> = []
+    let base = io.env("EXFLOW_SEARX_BASE").unwrap_or("").trim()
+    if base.len() == 0 { return items }
+    let headers: Map<str, str> = map()
+    headers.set("Accept", "application/json")
+    headers.set("User-Agent", "ExFlow/0.1 (+https://exelyn.dev)")
+    let root = if base.ends_with("/") { base.slice(0, base.len() - 1) } else { base }
+    match http.get(root + "/search?format=json&q=" + url_encode(q), headers) {
+        ok(r) => {
+            if r.status() != 200 { return items }
+            let parsed = json.parse_or(r.text(), json.object())
+            for entry in json.get_list(parsed, "results") {
+                if items.len() >= 5 { break }
+                let url = jstr(entry, "url")
+                let title = jstr(entry, "title")
+                if url.len() > 0 && title.len() > 0 {
+                    items.push(source_item(title, url, jstr(entry, "content")))
+                }
+            }
+            if items.len() > 0 { last_search_engine = "searxng" }
+        },
+        err(e) => { }
+    }
+    return items
+}
+
+fn ddg_search(q: str) -> List<Json> {
+    let items: List<Json> = []
+    let headers: Map<str, str> = map()
+    headers.set("Accept", "text/html")
+    headers.set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+    match http.get("https://lite.duckduckgo.com/lite/?q=" + url_encode(q), headers) {
+        ok(r) => {
+            if r.status() != 200 { return items }
+            let html = r.text()
+            match regex.compile(r#"<a[^>]+href="([^"]+)"[^>]*class='result-link'>([^<]+)</a>"#) {
+                ok(re) => {
+                    for hit in re.find_all(html) {
+                        if items.len() >= 5 { break }
+                        let url = between(hit, "href=\"", "\"")
+                        let title = between(hit, "result-link'>", "</a>")
+                        if url.len() > 0 && title.len() > 0 {
+                            items.push(source_item(title, url, ""))
+                        }
+                    }
+                },
+                err(e) => { }
+            }
+            if items.len() > 0 { last_search_engine = "duckduckgo" }
+        },
+        err(e) => { }
+    }
+    return items
+}
+
+fn web_search(q: str) -> List<Json> {
+    last_search_engine = ""
+    let tv = tavily_search(q)
+    if tv.len() > 0 { return tv }
+    let searx = filter_hits(searx_search(q), q)
+    if searx.len() > 0 { return searx }
+    let bing = filter_hits(bing_search(q), q)
+    if bing.len() > 0 { return bing }
+    return filter_hits(ddg_search(q), q)
+}
+
+fn sources_json(items: List<Json>) -> str {
+    let mut body = "["
+    let mut n = 0
+    for item in items {
+        let title = jstr(item, "title").replace("\"", "'").replace("\n", " ").trim()
+        let url = jstr(item, "url").replace("\"", "").trim()
+        let snippet = jstr(item, "snippet").replace("\"", "'").replace("\n", " ").trim()
+        let short = if snippet.len() > 260 { snippet.slice(0, 260) } else { snippet }
+        if url.len() > 0 {
+            if n > 0 { body = body + "," }
+            body = body + r#"{"title":""# + title + r#"","url":""# + url + r#"","snippet":""# + short + r#""}"#
+            n = n + 1
+        }
+    }
+    return body + "]"
+}
+
+fn sources_text(items: List<Json>) -> str {
+    let mut out = ""
+    let mut n = 0
+    for item in items {
+        n = n + 1
+        out = out + n.to_str() + ". " + jstr(item, "title") + " - " + jstr(item, "url") + "\n"
+        let snippet = jstr(item, "snippet").trim()
+        if snippet.len() > 0 { out = out + "   " + snippet + "\n" }
+    }
+    if out.len() == 0 { return "(tidak ada hasil)" }
+    return out
+}
+
+fn wants_search(q: str) -> bool {
+    let lower = q.lower()
+    let signals = ["terbaru", "versi", "dokumentasi", "docs", "rilis", "release", "changelog", "tutorial", "install", "error", "api", "library", "framework", "2025", "2026", "harga", "berita", "update", "migrasi", "vite", "react", "tailwind", "tauri", "lyn", "supabase", "npm", "cargo", "python", "duckdb"]
+    for s in signals {
+        if lower.contains(s) { return true }
+    }
+    return false
+}
+
+fn research_system(searched: bool, items: List<Json>) -> str {
+    let mut s = "Kamu Exelyn Research, asisten teknis dari Exelyn Research yang membantu pengguna belajar vibe coding.\n"
+    s = s + "Aturan jawaban:\n"
+    s = s + "1. Jawab dalam bahasa Indonesia yang jelas, terstruktur, dan ringkas. Mulai dari inti jawaban.\n"
+    s = s + "2. Setiap contoh kode wajib dibungkus blok berpagar dengan nama bahasa, misalnya ```tsx, dan harus bisa dijalankan.\n"
+    s = s + "3. Fokus pada pemrograman, arsitektur aplikasi, tooling, dan praktik vibe coding. Tolak topik lain dengan sopan.\n"
+    s = s + "4. Untuk hal yang berubah cepat (versi, dokumentasi, rilis), gunakan hasil pencarian web dan sebutkan tautannya.\n"
+    s = s + "5. Jangan mengarang API. Jika belum yakin, katakan belum yakin dan sebutkan cara memeriksanya.\n"
+    if searched {
+        s = s + "\nHasil pencarian web terbaru:\n" + sources_text(items)
+        s = s + "\nJangan menulis daftar sumber atau URL di dalam jawaban; aplikasi menampilkannya otomatis di bawah jawaban. Pakai hasil pencarian hanya jika isinya relevan dengan pertanyaan.\n"
+    }
+    return s
+}
+
+fn append_history(msgs: Json, history: List<Json>) {
+    let start = if history.len() > 10 { history.len() - 10 } else { 0 }
+    let mut i = 0
+    for item in history {
+        if i >= start {
+            let role = jstr(item, "role").trim()
+            let content = jstr(item, "content").trim()
+            if content.len() > 0 && (role == "user" || role == "assistant") {
+                json.push(msgs, chat_msg(role, content))
+            }
+        }
+        i = i + 1
+    }
+}
+
+// ------------------------------------------------------------------- auth ---
+fn port_num() -> int { return active_port }
+
+fn callback_base() -> str {
+    let explicit = io.env("EXFLOW_CALLBACK_BASE").unwrap_or("").trim()
+    if explicit.len() > 0 { return explicit }
+    return "http://127.0.0.1:" + port_num().to_str()
+}
+
+fn auth_label(p: str) -> str {
+    if p == "openrouter" { return "OpenRouter" }
+    if p == "google" { return "Google" }
+    if p == "gemini" { return "Gemini" }
+    if p == "nvidia" { return "NVIDIA" }
+    if p == "free" { return "Mode gratis" }
+    return p
+}
+
+fn session_json() -> str {
+    let c = load_conf()
+    let provider = conf_provider(c)
+    let key = key_for(c)
+    let mut mode = "free"
+    if key.len() > 0 {
+        mode = "key"
+        if jstr(c, "account_provider").len() > 0 { mode = "oauth" }
+    }
+    let o = json.object()
+    json.set_str(o, "provider", provider)
+    json.set_str(o, "mode", mode)
+    json.set_str(o, "model", model_for(c))
+    json.set_bool(o, "connected", key.len() > 0 || provider == "free")
+    json.set_str(o, "name", jstr(c, "account_label"))
+    json.set_str(o, "email", jstr(c, "account_email"))
+    json.set_int(o, "quota_limit", jint(c, "quota_limit"))
+    json.set_int(o, "quota_used", jint(c, "quota_used"))
+    json.set_bool(o, "has_key", key.len() > 0)
+    json.set_str(o, "key_masked", mask_key(key))
+    json.set_str(o, "free_model", free_model())
+    json.set_str(o, "free_base", free_base())
+    json.set_bool(o, "nvidia", nvidia_key().len() > 0)
+    json.set_str(o, "nvidia_model", jstr(c, "nvidia_model"))
+    json.set_str(o, "search_engine", if io.env("TAVILY_API_KEY").unwrap_or("").trim().len() > 0 { "tavily" } else { "bing" })
+    return json.encode(o)
+}
+
+fn h_auth_session(req: Request) -> Response {
+    return ok_json(session_json())
+}
+
+fn h_auth_providers(req: Request) -> Response {
+    let google_ready = io.env("GOOGLE_CLIENT_ID").unwrap_or("").trim().len() > 0 && io.env("GOOGLE_CLIENT_SECRET").unwrap_or("").trim().len() > 0
+    let mut body = r#"{"providers":[{"id":"openrouter","label":"OpenRouter","configured":true},{"id":"google","label":"Google","configured":"#
+    body = body + bstr(google_ready) + r#"}"#
+    body = body + r#"],"free":{"model":""# + free_model() + r#"","base":""# + free_base() + r#""}}"#
+    return ok_json(body)
+}
+
+fn h_auth_start(req: Request) -> Response {
+    let provider = req.query("provider").unwrap_or("openrouter").trim()
+    if provider != "openrouter" && provider != "google" {
+        return fail(400, "unknown_provider", "Provider login tidak dikenal")
+    }
+    let verifier = crypto.random_hex(32)
+    let challenge = b64url_hex(crypto.sha256(verifier))
+    let state = crypto.random_hex(16)
+    let c = load_conf()
+    json.set_str(c, "oauth_provider", provider)
+    json.set_str(c, "oauth_state", state)
+    json.set_str(c, "oauth_verifier", verifier)
+    json.set_int(c, "oauth_started", time.now_ms())
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyiapkan login") }
+    let cb = callback_base() + "/oauth/" + provider + "/callback"
+    let mut url = ""
+    if provider == "openrouter" {
+        url = "https://openrouter.ai/auth?callback_url=" + url_encode(cb) + "&code_challenge=" + challenge + "&code_challenge_method=S256&state=" + state
+    } else {
+        let cid = io.env("GOOGLE_CLIENT_ID").unwrap_or("").trim()
+        let secret = io.env("GOOGLE_CLIENT_SECRET").unwrap_or("").trim()
+        if cid.len() == 0 || secret.len() == 0 {
+            return fail(400, "not_configured", "Login Google belum aktif. Isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di .env backend.")
+        }
+        url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + url_encode(cid) + "&redirect_uri=" + url_encode(cb) + "&response_type=code&scope=" + url_encode("openid email profile") + "&state=" + state + "&prompt=consent&access_type=offline"
+    }
+    let o = json.object()
+    json.set_str(o, "url", url)
+    json.set_str(o, "state", state)
+    return ok_json(json.encode(o))
+}
+
+fn oauth_page(title: str, message: str) -> str {
+    return "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + title + "</title><body style=\"margin:0;background:#000;color:#fff;font-family:-apple-system,system-ui,sans-serif;display:grid;place-items:center;height:100vh;text-align:center\"><div style=\"padding:28px;max-width:420px\"><h1 style=\"font-size:18px;margin:0 0 8px\">" + title + "</h1><p style=\"color:#a1a1aa;font-size:13px;line-height:1.6;margin:0\">" + message + "</p></div></body></html>"
+}
+
+fn refresh_openrouter_account(c: Json, key: str) -> Json {
+    let headers: Map<str, str> = map()
+    headers.set("Authorization", "Bearer " + key)
+    headers.set("Accept", "application/json")
+    match http.get("https://openrouter.ai/api/v1/auth/key", headers) {
+        ok(r) => {
+            if r.status() == 200 {
+                let parsed = json.parse_or(r.text(), json.object())
+                let label = json.get_str(parsed, "data.label").unwrap_or("")
+                if label.len() > 0 { json.set_str(c, "account_label", label) }
+                json.set_int(c, "quota_limit", json.get_int(parsed, "data.limit").unwrap_or(0))
+                json.set_int(c, "quota_used", json.get_int(parsed, "data.usage").unwrap_or(0))
+            }
+        },
+        err(e) => { }
+    }
+    return c
+}
+
+fn h_oauth_callback(req: Request) -> Response {
+    let provider = req.param("provider").unwrap_or("")
+    let code = req.query("code").unwrap_or("")
+    let state = req.query("state").unwrap_or("")
+    let mut c = load_conf()
+    if state.len() == 0 || state != jstr(c, "oauth_state") {
+        return http.html(400, oauth_page("Login gagal", "State tidak cocok. Ulangi login dari aplikasi ExFlow."))
+    }
+    if code.len() == 0 {
+        return http.html(400, oauth_page("Login gagal", "Provider tidak mengirim kode. Coba ulangi."))
+    }
+    let cb = callback_base() + "/oauth/" + provider + "/callback"
+    if provider == "openrouter" {
+        let body = json.object()
+        json.set_str(body, "code", code)
+        json.set_str(body, "code_verifier", jstr(c, "oauth_verifier"))
+        json.set_str(body, "code_challenge_method", "S256")
+        let headers: Map<str, str> = map()
+        headers.set("Content-Type", "application/json")
+        match http.post("https://openrouter.ai/api/v1/auth/keys", json.encode(body), headers) {
+            ok(r) => {
+                if r.status() != 200 {
+                    let text = r.text()
+                    let short = if text.len() > 200 { text.slice(0, 200) } else { text }
+                    return http.html(400, oauth_page("Login gagal", "OpenRouter menolak kode: " + short))
+                }
+                let parsed = json.parse_or(r.text(), json.object())
+                let key = jstr(parsed, "key").trim()
+                if key.len() == 0 {
+                    return http.html(400, oauth_page("Login gagal", "OpenRouter tidak mengirim kunci."))
+                }
+                json.set_str(c, "api_key", key)
+                json.set_str(c, "provider", "openrouter")
+                json.set_str(c, "base_url", provider_base("openrouter"))
+                json.set_str(c, "model", "openrouter/auto")
+                json.set_str(c, "account_provider", "openrouter")
+                json.set_str(c, "account_label", "OpenRouter")
+                json.set_str(c, "account_email", "")
+                json.set_str(c, "oauth_state", "")
+                json.set_str(c, "oauth_verifier", "")
+                json.set_bool(c, "test_ok", true)
+                json.set_str(c, "test_error", "")
+                c = refresh_openrouter_account(c, key)
+                if !save_conf(c) {
+                    return http.html(500, oauth_page("Gagal menyimpan", "Kunci diterima tetapi konfigurasi gagal disimpan."))
+                }
+                return http.html(200, oauth_page("Akun terhubung", "OpenRouter tersambung. Kembali ke aplikasi ExFlow; halaman ini bisa ditutup."))
+            },
+            err(e) => return http.html(502, oauth_page("Login gagal", "Tidak bisa menghubungi OpenRouter: " + e))
+        }
+    }
+    if provider == "google" {
+        let cid = io.env("GOOGLE_CLIENT_ID").unwrap_or("").trim()
+        let secret = io.env("GOOGLE_CLIENT_SECRET").unwrap_or("").trim()
+        if cid.len() == 0 || secret.len() == 0 {
+            return http.html(400, oauth_page("Login gagal", "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum diset di .env."))
+        }
+        let form = "code=" + url_encode(code) + "&client_id=" + url_encode(cid) + "&client_secret=" + url_encode(secret) + "&redirect_uri=" + url_encode(cb) + "&grant_type=authorization_code"
+        let headers: Map<str, str> = map()
+        headers.set("Content-Type", "application/x-www-form-urlencoded")
+        match http.post("https://oauth2.googleapis.com/token", form, headers) {
+            ok(r) => {
+                if r.status() != 200 {
+                    return http.html(400, oauth_page("Login gagal", "Google menolak kode (" + r.status().to_str() + ")."))
+                }
+                let parsed = json.parse_or(r.text(), json.object())
+                let token = jstr(parsed, "access_token").trim()
+                if token.len() == 0 {
+                    return http.html(400, oauth_page("Login gagal", "Google tidak mengirim token."))
+                }
+                let info_headers: Map<str, str> = map()
+                info_headers.set("Authorization", "Bearer " + token)
+                info_headers.set("Accept", "application/json")
+                let mut label = "Google"
+                let mut email = ""
+                match http.get("https://www.googleapis.com/oauth2/v3/userinfo", info_headers) {
+                    ok(ir) => {
+                        if ir.status() == 200 {
+                            let info = json.parse_or(ir.text(), json.object())
+                            let nm = json.get_str(info, "name").unwrap_or("")
+                            let em = json.get_str(info, "email").unwrap_or("")
+                            if nm.len() > 0 { label = nm }
+                            email = em
+                        }
+                    },
+                    err(e) => { }
+                }
+                json.set_str(c, "account_provider", "google")
+                json.set_str(c, "account_label", label)
+                json.set_str(c, "account_email", email)
+                json.set_str(c, "oauth_state", "")
+                json.set_str(c, "oauth_verifier", "")
+                if !save_conf(c) {
+                    return http.html(500, oauth_page("Gagal menyimpan", "Akun Google dikenali tetapi konfigurasi gagal disimpan."))
+                }
+                return http.html(200, oauth_page("Akun Google terhubung", "Terhubung sebagai " + email + ". Kembali ke aplikasi ExFlow untuk memakai model."))
+            },
+            err(e) => return http.html(502, oauth_page("Login gagal", "Tidak bisa menghubungi Google: " + e))
+        }
+    }
+    return http.html(404, oauth_page("Tidak dikenal", "Provider login tidak dikenal."))
+}
+
+fn h_auth_logout(req: Request) -> Response {
+    let c = load_conf()
+    json.set_str(c, "api_key", "")
+    json.set_str(c, "account_provider", "")
+    json.set_str(c, "account_label", "")
+    json.set_str(c, "account_email", "")
+    json.set_int(c, "quota_limit", 0)
+    json.set_int(c, "quota_used", 0)
+    json.set_str(c, "oauth_state", "")
+    json.set_str(c, "oauth_verifier", "")
+    json.set_bool(c, "test_ok", false)
+    json.set_str(c, "test_error", "")
+    let p = conf_provider(c)
+    if p != "free" {
+        json.set_str(c, "provider", "free")
+        json.set_str(c, "base_url", free_base())
+        json.set_str(c, "model", free_model())
+    }
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal keluar") }
+    return ok_json(session_json())
+}
+
+fn detect_provider(key: str) -> str {
+    let k = key.trim()
+    if k.starts_with("sk-or-") { return "openrouter" }
+    if k.starts_with("nvapi-") { return "nvidia" }
+    if k.starts_with("AIza") { return "gemini" }
+    if k.starts_with("sk-") { return "opencode" }
+    return "custom"
+}
+
+fn save_nvidia_key(key: str) -> Response {
+    let prev = load_conf()
+    let mut c = load_conf()
+    let base = env_or("NVIDIA_BASE", "https://integrate.api.nvidia.com/v1")
+    let picked = nvidia_pick_model(key, base)
+    json.set_str(c, "nvidia_api_key", key)
+    json.set_str(c, "nvidia_model", picked)
+    json.set_bool(c, "nvidia_ok", false)
+    json.set_str(c, "nvidia_error", "")
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan kunci") }
+    let probe = json.list()
+    json.push(probe, chat_msg("user", "ping"))
+    let res = if picked.len() > 0 {
+        call_chat(base, key, picked, probe, 8)
+    } else {
+        nvidia_complete(probe, 8)
+    }
+    let o = json.object()
+    if jbool(res, "ok") {
+        json.set_bool(c, "nvidia_ok", true)
+        let chosen = if picked.len() > 0 { picked } else { jstr(res, "model") }
+        json.set_str(c, "nvidia_model", chosen)
+        json.set_int(c, "nvidia_test_at", time.now_ms())
+        let saved = save_conf(c)
+        json.set_bool(o, "ok", true)
+        json.set_str(o, "provider", "nvidia")
+        json.set_str(o, "message", "Kunci NVIDIA aktif untuk mode Exelyn Research (" + jstr(res, "model") + ").")
+    } else {
+        save_conf(prev)
+        let mut brief = jstr(res, "error").replace("\n", " ").replace("\t", " ").trim()
+        while brief.contains("  ") { brief = brief.replace("  ", " ") }
+        let low = brief.lower()
+        if low.contains("invalid") || low.contains("unauthorized") || brief.contains("401") || brief.contains("400") {
+            brief = "kunci tidak valid atau sudah dicabut"
+        } else if brief.len() > 120 {
+            brief = brief.slice(0, 120) + "…"
+        }
+        json.set_bool(o, "ok", false)
+        json.set_str(o, "provider", "nvidia")
+        if picked.len() == 0 {
+            json.set_str(o, "message", "Kunci NVIDIA tidak bisa dipakai: tidak ada model yang dapat diakses dengan kunci ini. Cek kunci dan region akun. Mode lain tidak terpengaruh.")
+        } else {
+            json.set_str(o, "message", "Kunci NVIDIA ditolak (" + brief + "). Mode lain tidak terpengaruh.")
+        }
+    }
+    json.set_str(o, "settings", session_json())
+    return ok_json(json.encode(o))
+}
+
+fn h_settings_key(req: Request) -> Response {
+    let body = body_json(req)
+    let key = jstr(body, "api_key").trim()
+    if key.len() < 8 { return fail(400, "invalid_key", "Kunci terlalu pendek") }
+    let provider = detect_provider(key)
+    if provider == "nvidia" { return save_nvidia_key(key) }
+    let prev = load_conf()
+    let mut c = load_conf()
+    json.set_str(c, "api_key", key)
+    json.set_str(c, "provider", provider)
+    json.set_str(c, "account_provider", "")
+    json.set_str(c, "account_label", "")
+    json.set_str(c, "account_email", "")
+    if provider == "custom" {
+        let base = jstr(body, "base_url").trim()
+        if base.len() > 0 {
+            json.set_str(c, "base_url", base)
+        } else if jstr(c, "base_url").trim().len() == 0 {
+            return fail(400, "need_base", "Kunci tidak dikenali. Isi Base URL provider untuk kunci jenis ini.")
+        }
+    } else {
+        json.set_str(c, "base_url", provider_base(provider))
+    }
+    json.set_str(c, "model", "")
+    json.set_bool(c, "test_ok", false)
+    json.set_str(c, "test_error", "")
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan kunci") }
+    let probe = json.list()
+    json.push(probe, chat_msg("user", "ping"))
+    let res = chat_complete(c, probe, 8)
+    let o = json.object()
+    if jbool(res, "ok") {
+        json.set_bool(c, "test_ok", true)
+        json.set_int(c, "test_at", time.now_ms())
+        json.set_str(c, "model", jstr(res, "model"))
+        let saved = save_conf(c)
+        json.set_bool(o, "ok", true)
+        json.set_str(o, "provider", provider)
+        json.set_str(o, "message", "Kunci " + auth_label(provider) + " valid dan siap dipakai.")
+    } else {
+        save_conf(prev)
+        let mut brief = jstr(res, "error").replace("\n", " ").replace("\t", " ").trim()
+        while brief.contains("  ") { brief = brief.replace("  ", " ") }
+        let low = brief.lower()
+        if low.contains("invalid") || low.contains("unauthorized") || brief.contains("401") || brief.contains("400") {
+            brief = "kunci tidak valid atau sudah dicabut"
+        } else if brief.len() > 120 {
+            brief = brief.slice(0, 120) + "…"
+        }
+        json.set_bool(o, "ok", false)
+        json.set_str(o, "provider", provider)
+        json.set_str(o, "message", "Kunci " + auth_label(provider) + " ditolak provider (" + brief + "). Mode gratis tetap aktif.")
+    }
+    json.set_str(o, "settings", session_json())
+    return ok_json(json.encode(o))
+}
+
+// --------------------------------------------------------------- research ---
+fn h_research(req: Request) -> Response {
+    let body = body_json(req)
+    let question = jstr(body, "question").trim()
+    if question.len() == 0 { return fail(400, "no_question", "Tulis pertanyaan dulu") }
+    let history = json.get_list(body, "messages")
+    let mut searched = jbool(body, "search")
+    if !searched { searched = wants_search(question) }
+    let mut found: List<Json> = []
+    let mut engine_name = ""
+    if searched {
+        found = web_search(question)
+        engine_name = last_search_engine
+        if found.len() == 0 { searched = false }
+    }
+    let msgs = json.list()
+    json.push(msgs, chat_msg("system", research_system(searched, found)))
+    append_history(msgs, history)
+    json.push(msgs, chat_msg("user", question))
+    let mut res = err_json("Model riset belum menjawab")
+    if nvidia_key().len() > 0 {
+        res = nvidia_complete(msgs, 1400)
+    }
+    if !jbool(res, "ok") {
+        let c = load_conf()
+        let fallback = chat_complete(c, msgs, 1400)
+        if jbool(fallback, "ok") {
+            json.set_str(fallback, "provider", conf_provider(c) + " (fallback)")
+            res = fallback
+        } else if nvidia_key().len() == 0 {
+            res = fallback
+        }
+    }
+    if !jbool(res, "ok") {
+        let raw = jstr(res, "error")
+        let low = raw.lower()
+        let limited = raw.contains("402") || raw.contains("429") || low.contains("free limit") || low.contains("free usage limit")
+        if limited {
+            return fail(429, "free_limited", "Kuota rute gratis sedang penuh. Tunggu sebentar atau hubungkan akun OpenRouter lewat tombol koneksi untuk kuota sendiri.")
+        }
+        return fail(502, "research_failed", raw)
+    }
+    let o = json.object()
+    json.set_str(o, "answer", jstr(res, "content"))
+    json.set_str(o, "model", jstr(res, "model"))
+    json.set_str(o, "provider", jstr(res, "provider"))
+    json.set_bool(o, "searched", searched)
+    json.set_str(o, "search_engine", engine_name)
+    let encoded = json.encode(o)
+    return ok_json(encoded.slice(0, encoded.len() - 1) + r#","sources":"# + sources_json(found) + "}")
+}
+
+// -------------------------------------------------------------- handlers ---
+fn h_landing(req: Request) -> Response {
+    return http.text(200, APP_NAME + " engine (" + ENGINE + ") aktif.\n")
+}
+
+fn h_health(req: Request) -> Response {
+    let o = json.object()
+    json.set_str(o, "status", "ok")
+    json.set_str(o, "app", APP_NAME)
+    json.set_str(o, "engine", ENGINE)
+    json.set_int(o, "uptime_ms", time.now_ms() - boot_ms)
+    json.set_int(o, "projects", json.len(list_projects()))
+    json.set_bool(o, "configured", jstr(load_conf(), "api_key").len() > 0)
+    return ok_json(json.encode(o))
+}
+
+fn h_projects(req: Request) -> Response {
+    return ok_json(json.encode(list_projects()))
+}
+
+fn h_project_create(req: Request) -> Response {
+    let body = body_json(req)
+    let name = jstr(body, "name").trim()
+    if name.len() == 0 { return fail(400, "name_required", "Nama proyek wajib diisi") }
+    let owner = jstr(body, "owner").trim()
+    let stack = jstr(body, "stack").trim()
+    let brief = jstr(body, "brief").trim()
+    let owner_v = if owner.len() == 0 { "Pribadi" } else { owner }
+    let stack_v = if stack.len() == 0 { "HTML + CSS + JS" } else { stack }
+    let brief_v = if brief.len() == 0 { "Proyek baru ExFlow." } else { brief }
+    let id = slugify(name) + "-" + crypto.random_hex(3)
+    let now = time.now_ms()
+    write_base_files(id, name, owner_v, brief_v)
+    let doc = json.object()
+    json.set_str(doc, "name", name)
+    json.set_str(doc, "owner", owner_v)
+    json.set_str(doc, "stack", stack_v)
+    json.set_str(doc, "brief", brief_v)
+    json.set_str(doc, "status", "active")
+    json.set_int(doc, "created", now)
+    json.set_int(doc, "updated", now)
+    json.set_int(doc, "runs", 0)
+    json.set_int(doc, "files", count_files(project_root(id), 0))
+    let saved = fs.write(project_root(id) + "/project.json", json.encode(doc))
+    return ok_json(json.encode(project_public(id, doc)))
+}
+
+fn h_project_get(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    match read_meta(id) {
+        none => return fail(404, "not_found", "Proyek tidak ditemukan"),
+        some(m) => return ok_json(json.encode(project_public(id, m)))
+    }
+}
+
+fn h_project_status(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let body = body_json(req)
+    let status = jstr(body, "status").trim()
+    if status != "active" && status != "done" {
+        return fail(400, "invalid_status", "Status harus active atau done")
+    }
+    match read_meta(id) {
+        none => return fail(404, "not_found", "Proyek tidak ditemukan"),
+        some(m) => {
+            json.set_str(m, "status", status)
+            json.set_int(m, "updated", time.now_ms())
+            let saved = fs.write(project_root(id) + "/project.json", json.encode(m))
+            return ok_json(json.encode(project_public(id, m)))
+        }
+    }
+}
+
+fn h_project_delete(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    if !fs.exists(project_root(id)) { return fail(404, "not_found", "Proyek tidak ditemukan") }
+    remove_tree(project_root(id))
+    let o = json.object()
+    json.set_bool(o, "ok", !fs.exists(project_root(id)))
+    json.set_str(o, "id", id)
+    return ok_json(json.encode(o))
+}
+
+fn h_project_tree(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    if !fs.exists(project_root(id)) { return fail(404, "not_found", "Proyek tidak ditemukan") }
+    let meta = read_meta(id).unwrap_or(json.object())
+    let name = jstr(meta, "name")
+    let root_name = if name.len() == 0 { id } else { name }
+    let tree = build_tree(project_root(id), "", root_name, 0)
+    let o = json.object()
+    json.set(o, "tree", tree)
+    json.set_int(o, "files", count_files(project_root(id), 0))
+    return ok_json(json.encode(o))
+}
+
+fn h_project_file(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let path = req.query("path").unwrap_or("").trim()
+    if path.len() == 0 || path.contains("..") || path.starts_with("/") {
+        return fail(400, "invalid_path", "Path tidak valid")
+    }
+    match fs.read(project_root(id) + "/" + path) {
+        ok(t) => {
+            let o = json.object()
+            json.set_str(o, "path", path)
+            json.set_str(o, "content", t)
+            json.set_int(o, "size", t.len())
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(404, "not_found", "File tidak ditemukan: " + path)
+    }
+}
+
+fn h_project_file_write(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let body = body_json(req)
+    let path = jstr(body, "path").trim()
+    if path.len() == 0 || path.contains("..") || path.starts_with("/") {
+        return fail(400, "invalid_path", "Path tidak valid")
+    }
+    ensure_parent(project_root(id), path)
+    let content = jstr(body, "content")
+    match fs.write(project_root(id) + "/" + path, content) {
+        ok(v) => {
+            touch_project(id, false)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "path", path)
+            json.set_int(o, "size", content.len())
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "write_failed", e)
+    }
+}
+
+fn h_project_files(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    if !fs.exists(project_root(id)) { return fail(404, "not_found", "Proyek tidak ditemukan") }
+    let all = collect_files(project_root(id), "")
+    return ok_json(json.encode(all))
+}
+
+fn h_settings_get(req: Request) -> Response {
+    return ok_json(public_conf())
+}
+
+fn h_settings_set(req: Request) -> Response {
+    let body = body_json(req)
+    let c = load_conf()
+    let provider = jstr(body, "provider").trim()
+    if provider.len() > 0 {
+        json.set_str(c, "provider", provider)
+        if provider != "custom" {
+            json.set_str(c, "base_url", provider_base(provider))
+        }
+    }
+    let base = jstr(body, "base_url").trim()
+    if base.len() > 0 { json.set_str(c, "base_url", base) }
+    let model = jstr(body, "model").trim()
+    if model.len() > 0 { json.set_str(c, "model", model) }
+    let agent = jstr(body, "agent").trim()
+    if agent.len() > 0 { json.set_str(c, "agent", agent) }
+    let key = jstr(body, "api_key").trim()
+    if key.len() > 0 {
+        json.set_str(c, "api_key", key)
+        json.set_bool(c, "test_ok", false)
+        json.set_str(c, "test_error", "")
+    }
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan pengaturan") }
+    return ok_json(public_conf())
+}
+
+fn h_settings_test(req: Request) -> Response {
+    let c = load_conf()
+    let key = jstr(c, "api_key").trim()
+    let provider = conf_provider(c)
+    if key.len() == 0 && provider != "free" && provider != "custom" {
+        return fail(400, "no_key", "Belum ada kunci. Pakai mode gratis atau login dulu.")
+    }
+    let base = base_for(c)
+    if base.len() == 0 { return fail(400, "no_base", "Rute model belum diatur") }
+    let model = model_for(c)
+    if model.len() == 0 { return fail(400, "no_model", "Model belum tersedia untuk rute ini") }
+    let headers = auth_headers(key)
+    let body = json.object()
+    json.set_str(body, "model", model)
+    let msgs = json.list()
+    json.push(msgs, chat_msg("user", "ping"))
+    json.set(body, "messages", msgs)
+    json.set_int(body, "max_tokens", 1)
+    json.set_bool(body, "stream", false)
+    match http.post(base + "/chat/completions", json.encode(body), headers) {
+        ok(r) => {
+            let status = r.status()
+            let text = r.text()
+            if status == 200 {
+                json.set_bool(c, "test_ok", true)
+                json.set_str(c, "test_error", "")
+                json.set_int(c, "test_at", time.now_ms())
+                let saved = save_conf(c)
+                let o = json.object()
+                json.set_bool(o, "ok", true)
+                json.set_str(o, "message", "Kunci valid. " + model + " menjawab.")
+                return ok_json(json.encode(o))
+            }
+            let short = if text.len() > 300 { text.slice(0, 300) + "..." } else { text }
+            let err_text = "HTTP " + status.to_str() + ": " + short
+            json.set_bool(c, "test_ok", false)
+            json.set_str(c, "test_error", err_text)
+            json.set_int(c, "test_at", time.now_ms())
+            let saved = save_conf(c)
+            return fail(502, "provider_error", err_text)
+        },
+        err(e) => {
+            json.set_bool(c, "test_ok", false)
+            json.set_str(c, "test_error", e)
+            json.set_int(c, "test_at", time.now_ms())
+            let saved = save_conf(c)
+            return fail(502, "network_error", "Tidak bisa menghubungi provider: " + e)
+        }
+    }
+}
+
+fn h_models(req: Request) -> Response {
+    let c = load_conf()
+    let key = jstr(c, "api_key").trim()
+    let provider = conf_provider(c)
+    if key.len() == 0 && provider != "free" && provider != "custom" {
+        return fail(400, "no_key", "Daftar model butuh kunci provider.")
+    }
+    let base = base_for(c)
+    if base.len() == 0 { return fail(400, "no_base", "Rute model belum diatur") }
+    match http.get(base + "/models", auth_headers(key)) {
+        ok(r) => {
+            if r.status() != 200 {
+                return fail(502, "provider_error", "HTTP " + r.status().to_str())
+            }
+            let o = json.object()
+            json.set(o, "models", models_from(r.text()))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(502, "network_error", e)
+    }
+}
+
+fn h_providers(req: Request) -> Response {
+    let list = json.list()
+    let p1 = json.object()
+    json.set_str(p1, "id", "openrouter")
+    json.set_str(p1, "name", "OpenRouter")
+    json.set_str(p1, "base_url", provider_base("openrouter"))
+    json.set_str(p1, "key_url", "https://openrouter.ai/keys")
+    json.push(list, p1)
+    let p2 = json.object()
+    json.set_str(p2, "id", "nvidia")
+    json.set_str(p2, "name", "NVIDIA NIM")
+    json.set_str(p2, "base_url", provider_base("nvidia"))
+    json.set_str(p2, "key_url", "https://build.nvidia.com")
+    json.push(list, p2)
+    let p3 = json.object()
+    json.set_str(p3, "id", "gemini")
+    json.set_str(p3, "name", "Google Gemini")
+    json.set_str(p3, "base_url", provider_base("gemini"))
+    json.set_str(p3, "key_url", "https://aistudio.google.com/apikey")
+    json.push(list, p3)
+    let p4 = json.object()
+    json.set_str(p4, "id", "opencode")
+    json.set_str(p4, "name", "OpenCode Zen")
+    json.set_str(p4, "base_url", provider_base("opencode"))
+    json.set_str(p4, "key_url", "https://opencode.ai/auth")
+    json.push(list, p4)
+    let p5 = json.object()
+    json.set_str(p5, "id", "custom")
+    json.set_str(p5, "name", "OpenAI compatible")
+    json.set_str(p5, "base_url", "")
+    json.set_str(p5, "key_url", "")
+    json.push(list, p5)
+    return ok_json(json.encode(list))
+}
+
+// ------------------------------------------------------------------ main ---
+fn main() -> int {
+    let port = io.env("EXFLOW_PORT").unwrap_or("12001").to_int()
+    active_port = port
+    load_dotenv()
+    http.set_timeout(180000)
+    let srv = http.server()
+    srv.get("/", h_landing)
+    srv.static("/preview/", WORKSPACE)
+    srv.get("/health", h_health)
+    srv.get("/api/health", h_health)
+    srv.get("/api/providers", h_providers)
+    srv.get("/api/projects", h_projects)
+    srv.post("/api/projects", h_project_create)
+    srv.get("/api/projects/:id", h_project_get)
+    srv.post("/api/projects/:id/status", h_project_status)
+    srv.delete("/api/projects/:id", h_project_delete)
+    srv.get("/api/projects/:id/tree", h_project_tree)
+    srv.get("/api/projects/:id/file", h_project_file)
+    srv.put("/api/projects/:id/file", h_project_file_write)
+    srv.get("/api/projects/:id/files", h_project_files)
+    srv.get("/api/settings", h_settings_get)
+    srv.post("/api/settings", h_settings_set)
+    srv.post("/api/settings/test", h_settings_test)
+    srv.get("/api/models", h_models)
+    srv.get("/api/auth/providers", h_auth_providers)
+    srv.get("/api/auth/start", h_auth_start)
+    srv.get("/api/auth/session", h_auth_session)
+    srv.post("/api/auth/logout", h_auth_logout)
+    srv.get("/oauth/:provider/callback", h_oauth_callback)
+    srv.post("/api/research", h_research)
+    srv.post("/api/settings/key", h_settings_key)
+    srv.get("/api/progress", h_progress_get)
+    srv.post("/api/progress", h_progress_save)
+    srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })
+    io.println("ExFlow engine (" + ENGINE + ") listening on 127.0.0.1:" + port.to_str())
+    let started = http.serve(srv, port)
+    match started {
+        ok(v) => return 0,
+        err(e) => {
+            io.eprintln("serve failed: " + e)
+            return 1
+        }
+    }
+}
+
