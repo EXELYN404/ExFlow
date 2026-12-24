@@ -291,32 +291,46 @@ async function research(request, env) {
 }
 
 async function list(env) {
-  const unused = await env.DB.prepare("SELECT COUNT(*) AS n FROM licenses WHERE status = 'UNUSED'").first();
-  const active = await env.DB.prepare("SELECT COUNT(*) AS n FROM licenses WHERE status = 'ACTIVE'").first();
+  const counts = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM licenses GROUP BY status').all();
+  const by = Object.fromEntries((counts.results ?? []).map((row) => [row.status, row.n]));
+  const unused = by.UNUSED ?? 0;
+  const active = by.ACTIVE ?? 0;
   const students = await env.DB.prepare(
     "SELECT code, student_name, device_id, activated_at FROM licenses WHERE status = 'ACTIVE' ORDER BY activated_at DESC LIMIT 500",
   ).all();
+  const stock = await env.DB.prepare(
+    'SELECT code, status FROM licenses ORDER BY created_at DESC LIMIT 30',
+  ).all();
   return json({
     ok: true,
-    unused: unused?.n ?? 0,
-    active: active?.n ?? 0,
+    total: unused + active,
+    unused,
+    active,
     students: students.results ?? [],
+    stock: stock.results ?? [],
   });
 }
 
 async function reset(request, env) {
   const body = await request.json().catch(() => ({}));
   const code = formatCode(body.code);
-  if (!code) return json({ ok: false, error: 'format', message: 'Format kode tidak valid' }, 400);
-  const row = await env.DB.prepare('SELECT code FROM licenses WHERE code = ?').bind(code).first();
-  if (!row) return json({ ok: false, error: 'unknown', message: 'Kode tidak ditemukan' }, 404);
+  const deviceId = String(body.device_id ?? '').trim();
+  if (!code && !deviceId) {
+    return json({ ok: false, error: 'format', message: 'Isi kode lisensi atau device ID' }, 400);
+  }
+  const row = code
+    ? await env.DB.prepare('SELECT code FROM licenses WHERE code = ?').bind(code).first()
+    : await env.DB.prepare('SELECT code FROM licenses WHERE device_id = ? LIMIT 1').bind(deviceId).first();
+  if (!row) return json({ ok: false, error: 'unknown', message: 'Kode tidak ditemukan di database' }, 404);
   await env.DB.prepare(
     "UPDATE licenses SET status = 'UNUSED', device_id = NULL, student_name = NULL, activated_at = NULL WHERE code = ?",
   )
-    .bind(code)
+    .bind(row.code)
     .run();
-  return json({ ok: true, code, status: 'UNUSED' });
+  return json({ ok: true, code: row.code, status: 'UNUSED' });
 }
+
+const ADMIN_BUILD = '2026-12-24-2';
 
 const ADMIN_HTML = `<!doctype html>
 <html lang="id">
@@ -347,6 +361,10 @@ const ADMIN_HTML = `<!doctype html>
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { text-align:left; padding:8px 6px; border-bottom:1px solid #1C1C1F; }
   th { color:var(--silver); font-weight:500; font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+  .stamp { margin-top:6px; font:11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color:#52525B; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .pill.unused { background:#1C1C1F; color:#A1A1AA; }
+  .pill.active { background:#F4F4F5; color:#09090B; }
   .msg { font-size:13px; color:#A1A1AA; min-height:18px; }
   .msg.err { color:#F87171; }
 </style>
@@ -356,6 +374,7 @@ const ADMIN_HTML = `<!doctype html>
   <div>
     <div class="sub">Exelyn Research</div>
     <h1>ExFlow License Admin</h1>
+    <div class="stamp">build ${ADMIN_BUILD}</div>
   </div>
 
   <div class="panel">
@@ -369,8 +388,9 @@ const ADMIN_HTML = `<!doctype html>
 
   <div class="panel">
     <div class="stats">
-      <div class="stat"><b id="unused">–</b><span>Unused</span></div>
-      <div class="stat"><b id="active">–</b><span>Active</span></div>
+      <div class="stat"><b id="unused">–</b><span>Belum terpakai</span></div>
+      <div class="stat"><b id="active">–</b><span>Aktif</span></div>
+      <div class="stat"><b id="total">–</b><span>Total kode</span></div>
     </div>
     <div class="row">
       <button class="primary" id="gen">Generate 200 Kode untuk Lynk.id</button>
@@ -381,9 +401,14 @@ const ADMIN_HTML = `<!doctype html>
 
   <div class="panel">
     <label for="reset-code">Reset perangkat siswa</label>
-    <input id="reset-code" placeholder="EXFLOW-XXXX-XXXX-XXXX" />
+    <input id="reset-code" placeholder="EXFLOW-XXXX-XXXX-XXXX atau device ID" />
     <div class="row"><button class="ghost" id="reset">Reset kode</button></div>
     <div id="students"></div>
+  </div>
+
+  <div class="panel">
+    <label>Stok kode terbaru</label>
+    <div id="stock"></div>
   </div>
 </div>
 <script>
@@ -397,9 +422,13 @@ async function call(path, body) {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: 'Bearer ' + secret(), 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) throw new Error(data.message || 'HTTP ' + res.status);
+  if (!res.ok || data.ok === false) {
+    const detail = data.message || (data.error || 'permintaan gagal');
+    throw new Error(detail + ' [' + path + ' -> HTTP ' + res.status + ']');
+  }
   return data;
 }
 
@@ -408,21 +437,29 @@ async function load() {
     const data = await call('/api/admin/list');
     $('unused').textContent = data.unused;
     $('active').textContent = data.active;
-    const rows = data.students.map((s) =>
+    $('total').textContent = data.total;
+    const rows = (data.students || []).map((s) =>
       '<tr><td>' + s.code + '</td><td>' + (s.student_name || '—') + '</td><td>' +
       new Date(s.activated_at).toLocaleDateString('id-ID') + '</td><td><button class="ghost" data-code="' + s.code + '">Reset</button></td></tr>'
     ).join('');
     $('students').innerHTML = rows
       ? '<table><thead><tr><th>Kode</th><th>Siswa</th><th>Aktif</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
-      : '';
+      : '<div class="msg">Belum ada siswa aktif.</div>';
     $('students').querySelectorAll('button[data-code]').forEach((btn) => {
       btn.onclick = async () => {
         try { await call('/api/admin/reset', { code: btn.dataset.code }); msg('Kode ' + btn.dataset.code + ' direset'); await load(); }
         catch (err) { msg(err.message, true); }
       };
     });
-    msg('Terhubung. ' + data.unused + ' kode belum terpakai.');
-  } catch (err) { msg(err.message, true); }
+    const stock = (data.stock || []).map((s) =>
+      '<tr><td>' + s.code + '</td><td><span class="pill ' + (s.status === 'ACTIVE' ? 'active' : 'unused') + '">' + s.status + '</span></td></tr>'
+    ).join('');
+    $('stock').innerHTML = stock
+      ? '<table><thead><tr><th>Kode</th><th>Status</th></tr></thead><tbody>' + stock + '</tbody></table>'
+      : '<div class="msg">Belum ada kode. Tekan Generate.</div>';
+    msg('Terhubung · ' + data.unused + ' belum terpakai · ' + data.active + ' aktif · ' + data.total + ' total.');
+    return data;
+  } catch (err) { msg(err.message, true); return null; }
 }
 
 $('save').onclick = () => {
@@ -431,10 +468,17 @@ $('save').onclick = () => {
 };
 $('gen').onclick = async () => {
   try {
-    const data = await call('/api/admin/generate', { count: 200 });
-    $('out').value = data.codes.join('\\n');
-    msg(data.codes.length + ' kode dibuat. Salin dan tempel ke stok voucher.');
-    await load();
+    const before = Number($('unused').textContent) || 0;
+    const made = await call('/api/admin/generate', { count: 200 });
+    $('out').value = made.codes.join('\\n');
+    const after = await load();
+    if (after) {
+      const added = after.unused - before;
+      msg(made.codes.length + ' kode dibuat · stok naik ' + (added >= 0 ? '+' : '') + added + ' · ' +
+        after.unused + ' belum terpakai · ' + after.total + ' total.');
+    } else {
+      msg(made.codes.length + ' kode dibuat, tetapi statistik gagal dimuat.', true);
+    }
   } catch (err) { msg(err.message, true); }
 };
 $('copy').onclick = async () => {
@@ -442,8 +486,13 @@ $('copy').onclick = async () => {
   catch { $('out').select(); document.execCommand('copy'); msg('Disalin.'); }
 };
 $('reset').onclick = async () => {
-  try { await call('/api/admin/reset', { code: $('reset-code').value }); msg('Kode direset.'); await load(); }
-  catch (err) { msg(err.message, true); }
+  const value = $('reset-code').value.trim();
+  if (!value) { msg('Isi kode lisensi atau device ID dulu.', true); return; }
+  try {
+    const data = await call('/api/admin/reset', { code: value, device_id: value });
+    msg('Kode ' + data.code + ' direset ke UNUSED.');
+    await load();
+  } catch (err) { msg(err.message, true); }
 };
 if (secret()) { $('secret').value = secret(); load(); }
 </script>
@@ -458,7 +507,10 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
     if (pathname === '/admin' || pathname === '/admin/') {
-      return text(ADMIN_HTML, 200, 'text/html; charset=utf-8');
+      return new Response(ADMIN_HTML, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, must-revalidate' },
+      });
     }
     if (pathname === '/' || pathname === '/health') {
       return json({ ok: true, service: 'exflow-license', version: 1 });

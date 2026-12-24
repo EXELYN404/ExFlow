@@ -31,6 +31,10 @@ npx wrangler deploy
 Open `https://exflow-license.<subdomain>.workers.dev/admin`, paste the admin
 secret, then press **Generate 200 Kode untuk Lynk.id**.
 
+The page is served with `cache-control: no-store` and prints its build stamp, so a
+stale copy is obvious. After every action it re-reads `/api/admin/list`, which is
+the only source of truth for the counters.
+
 ## Point the app at it
 
 ```bash
@@ -45,8 +49,8 @@ to the local Lyn engine, so development keeps working without the cloud.
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | POST | `/api/admin/generate` | `Bearer EXFLOW_ADMIN_SECRET` | `{count}` new `EXFLOW-XXXX-XXXX-XXXX` codes, status `UNUSED` |
-| POST | `/api/admin/reset` | `Bearer EXFLOW_ADMIN_SECRET` | clear `device_id`, back to `UNUSED` |
-| GET | `/api/admin/list` | `Bearer EXFLOW_ADMIN_SECRET` | counts plus activated students |
+| POST | `/api/admin/reset` | `Bearer EXFLOW_ADMIN_SECRET` | `{code}` or `{device_id}`; clears the device and returns the code to `UNUSED` |
+| GET | `/api/admin/list` | `Bearer EXFLOW_ADMIN_SECRET` | `total`, `unused`, `active`, activated students, and the 30 newest codes |
 | POST | `/api/license/activate` | public | binds a code to one device, returns `session_token` |
 | GET | `/api/license/check?token=` | public | validates a stored session token |
 | POST | `/api/research` | `session_token` body | NVIDIA NIM proxy, 20 messages/day per token |
