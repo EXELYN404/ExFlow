@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
@@ -8,6 +8,7 @@ import json from 'highlight.js/lib/languages/json';
 import markdown from 'highlight.js/lib/languages/markdown';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
+import { openExternal } from '../lib/api';
 
 let registered = false;
 
@@ -179,6 +180,7 @@ export function CodeBlock({
   copyable = false,
   onCopied,
   maxHeight = 'none',
+  wrap = false,
 }: {
   code: string;
   language?: string;
@@ -186,6 +188,7 @@ export function CodeBlock({
   copyable?: boolean;
   onCopied?: () => void;
   maxHeight?: string;
+  wrap?: boolean;
 }) {
   const html = useMemo(() => highlight(code.trimEnd(), language), [code, language]);
   return (
@@ -199,8 +202,8 @@ export function CodeBlock({
         </div>
       )}
       <pre
-        className="overflow-auto p-2.5 font-mono text-[10.5px] leading-[1.7]"
-        style={{ maxHeight }}
+        className={`p-2.5 font-mono leading-[1.7] ${wrap ? 'whitespace-pre-wrap break-words text-[10.8px]' : 'overflow-auto text-[10.5px]'}`}
+        style={{ maxHeight, overflowY: maxHeight === 'none' ? undefined : 'auto' }}
       >
         <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
       </pre>
@@ -208,24 +211,241 @@ export function CodeBlock({
   );
 }
 
-/** Splits agent prose into paragraphs and fenced code blocks. */
+type Block =
+  | { kind: 'p'; text: string; lines: string[] }
+  | { kind: 'ul'; items: string[] }
+  | { kind: 'ol'; items: string[] }
+  | { kind: 'h'; level: number; text: string }
+  | { kind: 'quote'; text: string }
+  | { kind: 'code'; language: string; code: string };
+
+const INLINE_TOKEN = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[[^\]]+\]\([^)\s]+\))/;
+const BULLET = /^\s*[-*•]\s+/;
+const NUMBERED = /^\s*\d+[.)]\s+/;
+
+function renderInline(text: string, keyPrefix: string) {
+  const nodes: ReactNode[] = [];
+  let rest = text;
+  let index = 0;
+  while (rest.length > 0) {
+    const match = rest.match(INLINE_TOKEN);
+    if (!match || match.index === undefined) {
+      nodes.push(rest);
+      break;
+    }
+    if (match.index > 0) nodes.push(rest.slice(0, match.index));
+    const token = match[0];
+    const key = `${keyPrefix}-${index++}`;
+    if (token.startsWith('**')) {
+      nodes.push(
+        <strong key={key} className="font-semibold text-white">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('`')) {
+      nodes.push(
+        <code key={key} className="rounded-[5px] bg-white/[0.09] px-1 py-[1px] font-mono text-[11.5px] text-[#ececf2]">
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith('[')) {
+      const link = token.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+      const label = link?.[1] ?? token;
+      const href = link?.[2] ?? '';
+      nodes.push(
+        <button
+          key={key}
+          type="button"
+          onClick={() => void openExternal(href)}
+          className="text-ink underline decoration-white/30 underline-offset-2 transition hover:decoration-white/70"
+        >
+          {label}
+        </button>,
+      );
+    } else {
+      nodes.push(
+        <em key={key} className="italic text-muted">
+          {token.slice(1, -1)}
+        </em>,
+      );
+    }
+    rest = rest.slice(match.index + token.length);
+  }
+  return nodes;
+}
+
+function parseBlocks(input: string): Block[] {
+  const lines = input.replace(/\r/g, '').split('\n');
+  const blocks: Block[] = [];
+  let paragraph: string[] = [];
+  let index = 0;
+
+  const flush = () => {
+    if (paragraph.length) {
+      blocks.push({ kind: 'p', text: paragraph.join(' '), lines: [...paragraph] });
+      paragraph = [];
+    }
+  };
+
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      flush();
+      const language = trimmed.slice(3).trim().toLowerCase();
+      const body: string[] = [];
+      index += 1;
+      while (index < lines.length && !lines[index].trim().startsWith('```')) {
+        body.push(lines[index]);
+        index += 1;
+      }
+      index += 1;
+      blocks.push({ kind: 'code', language: language || 'text', code: body.join('\n') });
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      flush();
+      blocks.push({ kind: 'h', level: heading[1].length, text: heading[2] });
+      index += 1;
+      continue;
+    }
+
+    if (BULLET.test(line)) {
+      flush();
+      const items: string[] = [];
+      while (index < lines.length && BULLET.test(lines[index])) {
+        items.push(lines[index].replace(BULLET, ''));
+        index += 1;
+      }
+      blocks.push({ kind: 'ul', items });
+      continue;
+    }
+
+    if (NUMBERED.test(line)) {
+      flush();
+      const items: string[] = [];
+      while (index < lines.length && NUMBERED.test(lines[index])) {
+        items.push(lines[index].replace(NUMBERED, ''));
+        index += 1;
+      }
+      blocks.push({ kind: 'ol', items });
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      flush();
+      const quoted: string[] = [];
+      while (index < lines.length && /^\s*>\s?/.test(lines[index])) {
+        quoted.push(lines[index].replace(/^\s*>\s?/, ''));
+        index += 1;
+      }
+      blocks.push({ kind: 'quote', text: quoted.join(' ') });
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flush();
+      blocks.push({ kind: 'p', text: '', lines: [] });
+      index += 1;
+      continue;
+    }
+
+    if (!trimmed) {
+      flush();
+      index += 1;
+      continue;
+    }
+
+    paragraph.push(trimmed);
+    index += 1;
+  }
+
+  flush();
+  return blocks;
+}
+
+/** Renders agent prose: headings, lists, quotes, inline marks and fenced code. */
 export function RichText({ text }: { text: string }) {
-  const parts = useMemo(() => text.split(/```/), [text]);
+  const blocks = useMemo(() => parseBlocks(text), [text]);
   return (
-    <div className="space-y-2">
-      {parts.map((part, index) => {
-        if (index % 2 === 1) {
-          const lines = part.replace(/^\n/, '').split('\n');
-          const maybeLang = lines[0]?.trim() ?? '';
-          const hasLang = /^[a-z]{2,12}$/i.test(maybeLang);
-          const code = (hasLang ? lines.slice(1) : lines).join('\n');
-          return <CodeBlock key={index} code={code} language={hasLang ? maybeLang.toLowerCase() : 'text'} />;
+    <div className="space-y-2.5 text-[12.6px] leading-[1.7] text-ink">
+      {blocks.map((block, index) => {
+        const key = `b-${index}`;
+        if (block.kind === 'code') {
+          return (
+            <CodeBlock
+              key={key}
+              code={block.code}
+              language={block.language}
+              label={block.language}
+              copyable
+              maxHeight="280px"
+              wrap
+            />
+          );
         }
-        const trimmed = part.trim();
-        if (!trimmed) return null;
+        if (block.kind === 'h') {
+          return (
+            <p
+              key={key}
+              className={`font-semibold text-white ${block.level <= 2 ? 'text-[13px]' : 'text-[12.5px]'}`}
+            >
+              {renderInline(block.text, key)}
+            </p>
+          );
+        }
+        if (block.kind === 'ul') {
+          return (
+            <ul key={key} className="space-y-1.5">
+              {block.items.map((item, itemIndex) => (
+                <li key={`${key}-${itemIndex}`} className="flex gap-2.5">
+                  <span className="mt-[8px] h-[3.5px] w-[3.5px] shrink-0 rounded-full bg-white/40" />
+                  <span className="min-w-0 flex-1">{renderInline(item, `${key}-${itemIndex}`)}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }
+        if (block.kind === 'ol') {
+          return (
+            <ol key={key} className="space-y-1.5">
+              {block.items.map((item, itemIndex) => (
+                <li key={`${key}-${itemIndex}`} className="flex gap-2">
+                  <span className="w-4 shrink-0 pt-[1px] font-mono text-[11px] text-white/40">{itemIndex + 1}.</span>
+                  <span className="min-w-0 flex-1">{renderInline(item, `${key}-${itemIndex}`)}</span>
+                </li>
+              ))}
+            </ol>
+          );
+        }
+        if (block.kind === 'quote') {
+          return (
+            <p key={key} className="rounded-[10px] bg-white/[0.04] px-2.5 py-1.5 text-muted">
+              {renderInline(block.text, key)}
+            </p>
+          );
+        }
+        if (!block.text) return <span key={key} className="block h-1" />;
+        const looksLikeList =
+          block.lines.length >= 2 && block.lines.every((line) => /^[A-Z0-9"“].{12,200}[.!?:]$/.test(line));
+        if (looksLikeList) {
+          return (
+            <ul key={key} className="space-y-1.5">
+              {block.lines.map((line, itemIndex) => (
+                <li key={`${key}-${itemIndex}`} className="flex gap-2.5">
+                  <span className="mt-[8px] h-[3.5px] w-[3.5px] shrink-0 rounded-full bg-white/40" />
+                  <span className="min-w-0 flex-1">{renderInline(line, `${key}-${itemIndex}`)}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }
         return (
-          <p key={index} className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-ink">
-            {trimmed}
+          <p key={key} className="whitespace-pre-wrap">
+            {renderInline(block.text, key)}
           </p>
         );
       })}

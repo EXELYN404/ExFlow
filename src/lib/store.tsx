@@ -68,6 +68,7 @@ type Store = {
   setDraft: (value: string) => void;
   messages: ChatMessage[];
   run: RunState | null;
+  streaming: boolean;
   running: boolean;
   runPrompt: (prompt?: string) => Promise<void>;
   stopRun: () => void;
@@ -95,6 +96,13 @@ const DEFAULT_SETTINGS: Settings = {
 const chatKey = (id: string) => `exflow.chat.${id}`;
 const MODE_KEY = 'exflow.mode';
 const RESEARCH_KEY = 'chat';
+const SEARCH_LABEL: Record<string, string> = {
+  tavily: 'Tavily',
+  searx: 'SearXNG',
+  bing: 'Bing',
+  ddg: 'DuckDuckGo',
+};
+const searchMeta = (engine: string) => (engine ? `Sumber web · ${SEARCH_LABEL[engine] ?? engine}` : '');
 const roomKey = (mode: AgentMode, agent: AgentId, project: string | null) =>
   mode === 'exelyn' ? RESEARCH_KEY : `agent.${agent}.${project ?? 'none'}`;
 
@@ -122,6 +130,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [run, setRun] = useState<RunState | null>(null);
+  const [streaming, setStreaming] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [progress, setProgress] = useState<string[]>([]);
 
@@ -273,6 +282,10 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     if (!conversationKey) {
       loadedFor.current = null;
       setMessages([]);
+      return;
+    }
+    if (runRef.current) {
+      loadedFor.current = conversationKey;
       return;
     }
     try {
@@ -538,16 +551,24 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         append({ role: 'user', text });
         pushRun({ status: 'Menyambung ke model…', tools: [] });
 
-        const replyId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        setMessages((prev) => [...prev, { id: replyId, role: 'agent', text: '', at: Date.now() }]);
-        const patchReply = (patch: Partial<ChatMessage> | ((item: ChatMessage) => Partial<ChatMessage>)) =>
-          setMessages((prev) =>
-            prev.map((item) =>
-              item.id === replyId
-                ? { ...item, ...(typeof patch === 'function' ? patch(item) : patch) }
-                : item,
-            ),
-          );
+        let reply: ChatMessage | null = null;
+        const upsertReply = (next: ChatMessage) => {
+          reply = next;
+          setMessages((prev) => {
+            if (prev.some((item) => item.id === next.id)) {
+              return prev.map((item) => (item.id === next.id ? next : item));
+            }
+            return [...prev, next];
+          });
+        };
+        const patchReply = (patch: Partial<ChatMessage> | ((item: ChatMessage) => Partial<ChatMessage>)) => {
+          if (!reply) return;
+          upsertReply({ ...reply, ...(typeof patch === 'function' ? patch(reply) : patch) });
+        };
+        const startReply = (patch: Partial<ChatMessage>) => {
+          const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          upsertReply({ id, role: 'agent', text: '', at: Date.now(), ...patch });
+        };
 
         let settled = false;
         let gotDelta = false;
@@ -557,6 +578,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         const finish = () => {
           settled = true;
           socketRef.current = null;
+          setStreaming(false);
           pushRun(null);
         };
 
@@ -570,20 +592,24 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
           }
           try {
             const res = await api.post<ResearchReply>('/research', { question: text, messages: history });
-            patchReply({
+            const patch = {
               text: res.answer,
               sources: res.sources,
-              meta: [res.provider, res.model, res.searched ? `cari ${res.search_engine}` : 'tanpa pencarian']
-                .filter(Boolean)
-                .join(' · '),
-            });
+              meta: res.searched ? searchMeta(res.search_engine) : '', 
+            };
+            if (reply) patchReply(patch);
+            else startReply(patch);
           } catch (err) {
-            patchReply({ role: 'system', text: errorText(err) });
+            append({ role: 'system', text: errorText(err) });
           }
+          setStreaming(false);
           pushRun(null);
         };
 
-        socket.onopen = () => socket.send(JSON.stringify({ question: text, messages: history }));
+        socket.onopen = () => {
+          setStreaming(true);
+          socket.send(JSON.stringify({ question: text, messages: history }));
+        };
 
         socket.onmessage = (event) => {
           let data: { t?: string; text?: string; sources?: ChatMessage['sources']; model?: string; provider?: string; searched?: boolean; search_engine?: string };
@@ -601,24 +627,24 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (data.t === 'delta') {
-            gotDelta = true;
             const piece = data.text ?? '';
-            if (piece) patchReply((item) => ({ text: item.text + piece }));
+            if (!piece) return;
+            gotDelta = true;
+            setStreaming(true);
+            if (!reply) startReply({ text: piece });
+            else patchReply((item) => ({ text: item.text + piece }));
             return;
           }
           if (data.t === 'done') {
-            patchReply({
-              text: data.text || undefined,
-              meta: [data.provider, data.model, data.searched ? `cari ${data.search_engine}` : 'tanpa pencarian']
-                .filter(Boolean)
-                .join(' · '),
-            });
+            const meta = data.searched ? searchMeta(data.search_engine ?? '') : '';
+            if (!reply) startReply({ text: data.text ?? '', meta });
+            else patchReply({ text: data.text || undefined, meta });
             finish();
             return;
           }
           if (data.t === 'error') {
             if (gotDelta) {
-              patchReply((item) => ({ text: `${item.text}\n\n_${data.text ?? 'Koneksi terputus'}_` }));
+              patchReply({ meta: data.text ?? 'Koneksi terputus' });
               finish();
             } else {
               void restFallback();
@@ -773,6 +799,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     setDraft,
     messages,
     run,
+    streaming,
     running: run !== null,
     runPrompt,
     stopRun,

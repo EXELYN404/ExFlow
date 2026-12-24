@@ -67,7 +67,7 @@ function Avatar({ mode, size = 26 }: { mode: AgentMode; size?: number }) {
   if (mode === 'exelyn') {
     return (
       <span
-        className="grid shrink-0 place-items-center rounded-[9px] bg-elevated text-ink ring-1 ring-white/18"
+        className="grid shrink-0 place-items-center rounded-[9px] bg-elevated text-ink shadow-pill"
         style={{ width: size, height: size }}
       >
         <Terminal size={Math.round(size * 0.52)} strokeWidth={2} />
@@ -143,6 +143,7 @@ export function AgentPage() {
     selectProject,
     messages,
     run,
+    streaming,
     running,
     draft,
     setDraft,
@@ -286,7 +287,7 @@ export function AgentPage() {
             {messages.map((message) => (
               <Bubble key={message.id} message={message} mode={mode} />
             ))}
-            {run && (
+            {run && !streaming && (
               <div className="flex items-start gap-2">
                 <Avatar mode={mode} size={26} />
                 <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] bg-surface px-3 py-2 shadow-card">
