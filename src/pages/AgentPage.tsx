@@ -25,6 +25,7 @@ import { Segmented, Sheet } from '../components/Ui';
 import { ConnectionSheet } from '../components/ConnectionSheet';
 import { AgentAuthSheet } from '../components/AgentAuthSheet';
 import { RichText } from '../components/Code';
+import { ModelPill, ModelSelector } from '../components/ModelSelector';
 
 const AGENT_SUGGESTIONS = ['Rapikan struktur folder', 'Ubah desain lebih modern', 'Perbaiki error di console'];
 const RESEARCH_SUGGESTIONS = [
@@ -130,6 +131,10 @@ const modeName = (mode: AgentMode) => (mode === 'exelyn' ? 'Exelyn Research' : a
 
 export function AgentPage() {
   const {
+    modelGroups,
+    preferredModel,
+    pickModel,
+    setAgentModel,
     mode,
     setMode,
     agent,
@@ -159,6 +164,7 @@ export function AgentPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [authAgent, setAuthAgent] = useState<AgentId | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [device, setDevice] = useState<'phone' | 'desktop'>('phone');
   const [reloadKey, setReloadKey] = useState(0);
@@ -314,6 +320,21 @@ export function AgentPage() {
                 </button>
               ))}
             </div>
+            {mode !== 'exelyn' && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-silver">
+                  Model
+                </span>
+                <ModelPill
+                  model={
+                    modelGroups
+                      .flatMap((group) => group.models)
+                      .find((item) => item.id === preferredModel) ?? modelGroups[0]?.models[0]
+                  }
+                  onClick={() => setModelOpen(true)}
+                />
+              </div>
+            )}
             <div className="flex items-end gap-2 rounded-[14px] bg-elevated p-1.5">
               <textarea
                 value={draft}
@@ -533,6 +554,18 @@ export function AgentPage() {
           })}
         </div>
       </Sheet>
+
+      <ModelSelector
+        groups={modelGroups}
+        value={preferredModel}
+        open={modelOpen}
+        onClose={() => setModelOpen(false)}
+        onPick={(id) => {
+          void pickModel(id);
+          if (mode !== 'exelyn') void setAgentModel(mode, id);
+        }}
+        title={`Model untuk ${modeName(mode)}`}
+      />
 
       <Sheet
         open={projectOpen}

@@ -57,7 +57,18 @@ export type Settings = {
   last_test_at: number;
 };
 
-export type ModelEntry = { id: string };
+export type ModelEntry = {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  base: string;
+  is_free: boolean;
+  badge: 'FREE' | 'PRO';
+  description: string;
+};
+
+export type ModelGroup = { id: 'free' | 'paid'; label: string; models: ModelEntry[] };
 
 export type AgentId = 'kilo' | 'opencode' | 'openhands';
 export type AgentMode = 'exelyn' | AgentId;

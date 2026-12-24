@@ -865,7 +865,8 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "error", "Tulis dulu permintaan untuk agen")
         return 0
     }
-    let conf = agent_conf(load_conf(), agent)
+    let pick = jstr(req, "model").trim()
+    let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
     let key = jstr(conf, "api_key").trim()
     let provider = conf_provider(conf)
     if key.len() == 0 && provider != "free" && provider != "custom" {
@@ -2587,26 +2588,138 @@ fn h_settings_test(req: Request) -> Response {
     return fail(502, "provider_error", err_text)
 }
 
+// -------------------------------------------------------- model registry ---
+fn model_entry(id: str, name: str, provider: str, model: str, base: str, is_free: bool, desc: str) -> Json {
+    let o = json.object()
+    json.set_str(o, "id", id)
+    json.set_str(o, "name", name)
+    json.set_str(o, "provider", provider)
+    json.set_str(o, "model", model)
+    json.set_str(o, "base", base)
+    json.set_bool(o, "is_free", is_free)
+    json.set_str(o, "badge", if is_free { "FREE" } else { "PRO" })
+    json.set_str(o, "description", desc)
+    return o
+}
+
+fn model_registry() -> List<Json> {
+    let out = json.list()
+    json.push(out, model_entry("free-auto", "Auto Free", "free", "", free_base(), true, "Rute gratis ExFlow, memilih model yang hidup"))
+    json.push(out, model_entry("pollinations-openai", "Pollinations OpenAI", "custom", "openai", "https://text.pollinations.ai", true, "Gratis, satu permintaan per 45 detik"))
+    json.push(out, model_entry("openhands-deepseek-v41", "DeepSeek V4.1 Flash", "openhands", "openhands/deepseek-v4.1-flash", provider_base("openhands"), true, "Gratis dengan akun OpenHands"))
+    json.push(out, model_entry("openhands-deepseek-v4", "DeepSeek V4 Flash", "openhands", "openhands/deepseek-v4-flash", provider_base("openhands"), true, "Gratis dengan akun OpenHands"))
+    json.push(out, model_entry("opencode-grok", "Grok Code", "opencode", "grok-code", provider_base("opencode"), true, "Tier gratis OpenCode Zen, sering dibatasi"))
+    json.push(out, model_entry("opencode-pickle", "Big Pickle", "opencode", "big-pickle", provider_base("opencode"), true, "Tier gratis OpenCode Zen, sering dibatasi"))
+    json.push(out, model_entry("openhands-claude-sonnet", "Claude Sonnet 4.5", "openhands", "openhands/claude-sonnet-4-5-20250929", provider_base("openhands"), false, "Code specialist, bayar per token"))
+    json.push(out, model_entry("openhands-gpt5", "GPT-5", "openhands", "openhands/gpt-5-2025-08-07", provider_base("openhands"), false, "Reasoning, bayar per token"))
+    json.push(out, model_entry("openrouter-auto", "OpenRouter Auto", "openrouter", "openrouter/auto", provider_base("openrouter"), false, "Butuh kunci OpenRouter"))
+    json.push(out, model_entry("gemini-flash", "Gemini 2.0 Flash", "gemini", "gemini-2.0-flash", provider_base("gemini"), false, "Fast chat, butuh kunci Gemini"))
+    let wrap = json.object()
+    json.set(wrap, "items", out)
+    return json.get_list(wrap, "items")
+}
+
+fn registry_find(id: str) -> Json {
+    let want = id.trim()
+    if want.len() == 0 { return json.object() }
+    for e in model_registry() {
+        if jstr(e, "id") == want { return e }
+    }
+    return json.object()
+}
+
+fn key_for_provider(p: str, c: Json) -> str {
+    if p == "free" { return free_key() }
+    for id in ["kilo", "opencode", "openhands"] {
+        let own = jstr(c, "agent_" + id + "_api_key").trim()
+        if own.len() > 0 && jstr(c, "agent_" + id + "_provider").trim() == p { return own }
+    }
+    if conf_provider(c) == p { return jstr(c, "api_key").trim() }
+    return ""
+}
+
+// Resolves a registry id (or a raw model name) into a usable provider route.
+fn route_conf(c0: Json, pick: str, agent: str) -> Json {
+    let c = json.parse_or(json.encode(c0), json.object())
+    let id = pick.trim()
+    if id.len() == 0 { return c }
+    let e = registry_find(id)
+    if json.len(e) == 0 {
+        json.set_str(c, "model", id)
+        return c
+    }
+    let provider = jstr(e, "provider")
+    json.set_str(c, "provider", provider)
+    json.set_str(c, "model", jstr(e, "model"))
+    json.set_str(c, "base_url", jstr(e, "base"))
+    json.set_str(c, "api_key", key_for_provider(provider, c0))
+    return c
+}
+
 fn h_models(req: Request) -> Response {
     let c = load_conf()
-    let key = jstr(c, "api_key").trim()
-    let provider = conf_provider(c)
-    if key.len() == 0 && provider != "free" && provider != "custom" {
-        return fail(400, "no_key", "Daftar model butuh kunci provider.")
+    let free = json.list()
+    let paid = json.list()
+    let flat = json.list()
+    for e in model_registry() {
+        json.push(flat, e)
+        if jbool(e, "is_free") { json.push(free, e) } else { json.push(paid, e) }
     }
-    let base = base_for(c)
-    if base.len() == 0 { return fail(400, "no_base", "Rute model belum diatur") }
-    match http.get(base + "/models", auth_headers(key)) {
-        ok(r) => {
-            if r.status() != 200 {
-                return fail(502, "provider_error", "HTTP " + r.status().to_str())
-            }
-            let o = json.object()
-            json.set(o, "models", models_from(r.text()))
-            return ok_json(json.encode(o))
-        },
-        err(e) => return fail(502, "network_error", e)
+    let groups = json.list()
+    let g1 = json.object()
+    json.set_str(g1, "id", "free")
+    json.set_str(g1, "label", "FREE MODELS")
+    json.set(g1, "models", free)
+    json.push(groups, g1)
+    let g2 = json.object()
+    json.set_str(g2, "id", "paid")
+    json.set_str(g2, "label", "PRO / PAID MODELS")
+    json.set(g2, "models", paid)
+    json.push(groups, g2)
+    let o = json.object()
+    json.set(o, "groups", groups)
+    json.set(o, "models", flat)
+    json.set_str(o, "preferred", jstr(c, "preferred_model"))
+    return ok_json(json.encode(o))
+}
+
+fn h_models_preferred(req: Request) -> Response {
+    let body = body_json(req)
+    let id = jstr(body, "model_id").trim()
+    let mut c = load_conf()
+    json.set_str(c, "preferred_model", id)
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan pilihan model") }
+    let o = json.object()
+    json.set_bool(o, "ok", true)
+    json.set_str(o, "preferred", id)
+    return ok_json(json.encode(o))
+}
+
+fn h_agent_model(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("").trim()
+    if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
+    let body = body_json(req)
+    let id = jstr(body, "model_id").trim()
+    if id.len() == 0 { return fail(400, "bad_model", "Model tidak dipilih") }
+    let e = registry_find(id)
+    let mut c = load_conf()
+    if json.len(e) == 0 {
+        json.set_str(c, "agent_" + agent + "_model", id)
+    } else {
+        json.set_str(c, "agent_" + agent + "_model", jstr(e, "model"))
+        json.set_str(c, "agent_" + agent + "_provider", jstr(e, "provider"))
+        json.set_str(c, "agent_" + agent + "_base_url", jstr(e, "base"))
+        json.set_str(c, "agent_" + agent + "_model_id", id)
     }
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan model agen") }
+    let o = json.object()
+    json.set_bool(o, "ok", true)
+    json.set_str(o, "model_id", id)
+    if json.len(e) > 0 && key_for_provider(jstr(e, "provider"), c).len() == 0 && jstr(e, "provider") != "free" {
+        json.set_str(o, "warning", "Model dipilih. Sambungkan akun " + jstr(e, "provider") + " agar bisa dipakai.")
+    }
+    json.set(o, "agents", agents_list())
+    return ok_json(json.encode(o))
 }
 
 fn h_providers(req: Request) -> Response {
@@ -2669,6 +2782,8 @@ fn main() -> int {
     srv.post("/api/settings", h_settings_set)
     srv.post("/api/settings/test", h_settings_test)
     srv.get("/api/models", h_models)
+    srv.post("/api/models/preferred", h_models_preferred)
+    srv.post("/api/agents/:agent/model", h_agent_model)
     srv.get("/api/auth/providers", h_auth_providers)
     srv.get("/api/auth/start", h_auth_start)
     srv.get("/api/auth/session", h_auth_session)

@@ -9,6 +9,7 @@ import type {
   AuthProvider,
   ChatMessage,
   ModelEntry,
+  ModelGroup,
   Project,
   ProjectFile,
   Provider,
@@ -46,6 +47,10 @@ type Store = {
   settings: Settings;
   providers: Provider[];
   models: ModelEntry[];
+  modelGroups: ModelGroup[];
+  preferredModel: string;
+  pickModel: (id: string) => Promise<void>;
+  setAgentModel: (agent: AgentId, id: string) => Promise<void>;
   saveSettings: (payload: Record<string, unknown>) => Promise<Settings | null>;
   testConnection: () => Promise<{ ok: boolean; message: string }>;
   loadModels: () => Promise<ModelEntry[]>;
@@ -118,6 +123,14 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
+  const [modelGroups, setModelGroups] = useState<ModelGroup[]>([]);
+  const [preferredModel, setPreferredModelState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('exflow.preferred_model') || '';
+    } catch {
+      return '';
+    }
+  });
   const [agent, setAgentState] = useState<AgentId>('kilo');
   const [mode, setModeState] = useState<AgentMode>(() => {
     const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(MODE_KEY);
@@ -415,15 +428,54 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
   const loadModels = useCallback(async () => {
     try {
-      const res = await api.get<{ models: ModelEntry[] }>('/models');
+      const res = await api.get<{ models: ModelEntry[]; groups: ModelGroup[]; preferred: string }>('/models');
       setModels(res.models);
+      setModelGroups(res.groups);
+      if (res.preferred) setPreferredModelState((prev) => prev || res.preferred);
       return res.models;
     } catch (err) {
       notify(errorText(err));
       setModels([]);
+      setModelGroups([]);
       return [];
     }
   }, [notify]);
+
+  useEffect(() => {
+    void loadModels();
+  }, [loadModels]);
+
+  const pickModel = useCallback(
+    async (id: string) => {
+      setPreferredModelState(id);
+      try {
+        localStorage.setItem('exflow.preferred_model', id);
+      } catch {
+        /* storage full */
+      }
+      try {
+        await api.post('/models/preferred', { model_id: id });
+      } catch {
+        /* offline: the local choice still applies */
+      }
+    },
+    [],
+  );
+
+  const setAgentModel = useCallback(
+    async (agentId: AgentId, id: string) => {
+      try {
+        const res = await api.post<{ warning?: string; agents: AgentConnection[] }>(`/agents/${agentId}/model`, {
+          model_id: id,
+        });
+        setAgents(res.agents);
+        notify(res.warning || `Model ${id} dipakai untuk ${agentId}`);
+      } catch (err) {
+        notify(errorText(err));
+      }
+    },
+    [notify],
+  );
 
   const setAgent = useCallback(
     (id: AgentId) => {
@@ -681,7 +733,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
       };
 
       socket.onopen = () => {
-        socket.send(JSON.stringify({ project: selectedId, prompt: text, agent }));
+        socket.send(JSON.stringify({ project: selectedId, prompt: text, agent, model: preferredModel || undefined }));
       };
 
       socket.onmessage = (event) => {
@@ -734,7 +786,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         if (socketRef.current === socket) finish();
       };
     },
-    [draft, selectedId, settings, agent, mode, messages, session, append, pushRun, notify, refreshTree, refresh],
+    [draft, selectedId, settings, agent, mode, messages, session, append, pushRun, notify, refreshTree, refresh, preferredModel],
   );
 
   const completeModule = useCallback(
@@ -777,6 +829,10 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     settings,
     providers,
     models,
+    modelGroups,
+    preferredModel,
+    pickModel,
+    setAgentModel,
     saveSettings,
     testConnection,
     loadModels,
