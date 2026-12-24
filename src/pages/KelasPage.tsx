@@ -29,12 +29,30 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
   ctx.strokeStyle = 'rgba(255,255,255,0.16)';
   ctx.lineWidth = 2;
   ctx.strokeRect(56, 56, canvas.width - 112, canvas.height - 112);
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(120, 116, 56, 56, 16);
+  ctx.stroke();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(146, 136);
+  ctx.lineTo(133, 146);
+  ctx.lineTo(146, 156);
+  ctx.moveTo(168, 136);
+  ctx.lineTo(181, 146);
+  ctx.lineTo(168, 156);
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(133, 160, 30, 6);
+
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '600 30px Inter, system-ui, sans-serif';
-  ctx.fillText('EXFLOW', 120, 150);
+  ctx.fillText('EXFLOW', 196, 150);
   ctx.fillStyle = '#8A8A93';
   ctx.font = '500 18px Inter, system-ui, sans-serif';
-  ctx.fillText('VIBE CODING WORKSPACE', 120, 182);
+  ctx.fillText('VIBE CODING WORKSPACE', 196, 182);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '600 74px Inter, system-ui, sans-serif';
@@ -73,6 +91,19 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
   ctx.fillStyle = '#30D158';
   ctx.font = '600 22px Inter, system-ui, sans-serif';
   ctx.fillText('TERVERIFIKASI', 120, 940);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(620, 900);
+  ctx.lineTo(1020, 900);
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 24px Inter, system-ui, sans-serif';
+  ctx.fillText('Exelyn Research', 620, 938);
+  ctx.fillStyle = '#6E6E78';
+  ctx.font = '400 18px Inter, system-ui, sans-serif';
+  ctx.fillText('Pendiri & Kurikulum ExFlow', 620, 966);
 
   ctx.strokeStyle = 'rgba(255,255,255,0.22)';
   ctx.lineWidth = 1;
