@@ -74,6 +74,9 @@ jobs:
       - name: Wire in-app updater (installer plugin + provider)
         run: bash scripts/patch-android-updater.sh
 
+      - name: Stage engine sidecar into jniLibs
+        run: bash scripts/stage-android-sidecar.sh
+
       - name: Build APK
         run: npx tauri android build --apk --target aarch64
 
