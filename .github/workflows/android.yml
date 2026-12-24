@@ -10,6 +10,8 @@ concurrency:
 env:
   NDK_VERSION: 27.0.12077973
   BUILD_TOOLS: 34.0.0
+  # Baked into the WebView bundle by Vite; the APK validates licenses here.
+  VITE_LICENSE_SERVER_URL: https://exflow-license.exelynbooks.workers.dev
 
 jobs:
   apk:
@@ -76,6 +78,15 @@ jobs:
 
       - name: Stage engine sidecar into jniLibs
         run: bash scripts/stage-android-sidecar.sh
+
+      - name: Check license server is in the bundle
+        run: |
+          set -euo pipefail
+          if ! grep -rqF "$VITE_LICENSE_SERVER_URL" dist; then
+            echo "VITE_LICENSE_SERVER_URL missing from dist; the APK would fall back to local licensing" >&2
+            exit 1
+          fi
+          echo "license server baked into dist"
 
       - name: Build APK
         run: npx tauri android build --apk --target aarch64
