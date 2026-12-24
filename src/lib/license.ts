@@ -24,16 +24,20 @@ async function remoteActivate(input: { code: string; device_id: string; name: st
   return { token: data.token, code: data.code ?? input.code, name: data.name ?? input.name };
 }
 
-/** Remote first, then the local engine so a dead network never blocks activation. */
+/**
+ * Activation belongs to the license server. The engine only holds a local code
+ * store for development, and its "kode tidak dikenal" reply hides the real
+ * problem (an unreachable server), so never fall back to it in a build that has
+ * a server configured.
+ */
 export async function activateLicense(input: { code: string; device_id: string; name: string }): Promise<Activation> {
-  if (licenseServerUrl) {
-    try {
-      return await remoteActivate(input);
-    } catch (cause) {
-      if (!isOffline(cause)) throw cause;
-    }
+  if (!licenseServerUrl) return api.post<Activation>('/license/activate', input);
+  try {
+    return await remoteActivate(input);
+  } catch (cause) {
+    if (!isOffline(cause)) throw cause;
+    throw new Error(`Server lisensi tidak terjangkau (${licenseServerUrl}). Periksa koneksi lalu coba lagi.`);
   }
-  return api.post<Activation>('/license/activate', input);
 }
 
 /** Offline-tolerant session check: an unreachable server keeps the stored session valid. */

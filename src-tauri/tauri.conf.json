@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ExFlow",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "identifier": "com.exelyn.exflow",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: data: blob: http://127.0.0.1:12001; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' data: http://127.0.0.1:12001; connect-src 'self' http://127.0.0.1:12001 ws://127.0.0.1:12001 ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' asset: data: blob: http://127.0.0.1:12001; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' data: http://127.0.0.1:12001; connect-src 'self' http://127.0.0.1:12001 ws://127.0.0.1:12001 ipc: http://ipc.localhost https://exflow-license.exelynbooks.workers.dev https://*.workers.dev"
     }
   },
   "bundle": {
@@ -39,7 +39,7 @@
     ],
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 6,
+      "versionCode": 7,
       "autoIncrementVersionCode": false
     },
     "resources": {

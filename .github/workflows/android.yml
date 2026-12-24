@@ -114,6 +114,7 @@ jobs:
             echo "VITE_LICENSE_SERVER_URL missing from dist; the APK would fall back to local licensing" >&2
             exit 1
           fi
+          python3 scripts/check-license-csp.py
           echo "license server baked into dist"
 
       - name: Collect the signed APK

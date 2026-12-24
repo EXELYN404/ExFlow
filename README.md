@@ -6,12 +6,12 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.2.3** (versionCode 6).
+Versi terbaru: **0.2.4** (versionCode 7).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.2.3.apk
+adb install -r ExFlow-0.2.4.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
@@ -32,7 +32,9 @@ dan berhenti kalau salah satu gagal:
 3. `lib/arm64-v8a/libexflow-server.so` (engine Lyn) dan `libexflow_lib.so` (Rust) ada;
 4. `apksigner verify` melaporkan skema v2 dan v3 aktif, dan `zipalign -c` lolos;
 5. `usesCleartextTraffic` aktif (preview engine lewat `127.0.0.1`) dan
-   `com/exelyn/exflow/InstallerPlugin` ada di dex (tanpa itu aplikasi gagal start).
+   `com/exelyn/exflow/InstallerPlugin` ada di dex (tanpa itu aplikasi gagal start);
+6. CSP `connect-src` memuat host server lisensi (`scripts/check-license-csp.py`),
+   kalau tidak aktivasi lisensi akan diblokir WebView.
 
 ## Arsitektur
 
