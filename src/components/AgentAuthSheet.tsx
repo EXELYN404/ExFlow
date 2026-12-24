@@ -121,7 +121,7 @@ export function AgentAuthSheet({
             <p className="mt-0.5 truncate text-[10.5px] text-muted">
               {connected
                 ? `${providerName(state?.provider ?? '')} · ${state?.model || 'model otomatis'} · ${state?.key_masked ?? ''}`
-                : 'Rute gratis aktif, tanpa login.'}
+                : 'Belum tersambung, memakai rute gratis ExFlow.'}
             </p>
           </div>
           {connected && (
@@ -154,7 +154,7 @@ export function AgentAuthSheet({
               </button>
             ) : (
               <span className="shrink-0 rounded-full bg-white/[0.07] px-2.5 py-1 text-[10px] font-semibold text-ink">
-                Aktif
+                Bawaan
               </span>
             )}
           </div>
