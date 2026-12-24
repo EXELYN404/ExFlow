@@ -27,7 +27,9 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
 - **Proyek** — buat folder baru (index.html, styles/app.css, scripts/app.js,
   assets/, README, .gitignore), lihat struktur file, baca isi file, ekspor ZIP,
   tandai selesai, hapus dari disk.
-- **Agent** — tiga persona (Kilo, OpenCode, Forge) memakai provider
+- **Agent** — tiga persona (Kilo, OpenCode, Forge) punya tombol **Masuk** sendiri:
+  kunci diuji ke provider lebih dulu, disimpan per agen, dan hanya dipakai agen itu.
+  Tanpa kunci, agen memakai akun OpenRouter yang login atau rute gratis. Agen memakai provider
   OpenAI-compatible yang kamu isi sendiri. Agen membalas dengan blok
   `<tool name="write_file" path="…">…</tool>`; engine menulis file itu ke disk,
   mengirim hasilnya balik ke model, lalu mengulang sampai selesai (maks. 5 langkah).
@@ -131,6 +133,9 @@ menghubungi engine di `127.0.0.1:12001`.
 | GET/POST | `/api/settings` | baca / simpan konfigurasi provider |
 | POST | `/api/settings/test` | uji kunci dengan satu completion kecil |
 | POST | `/api/settings/key` | simpan kunci baru, deteksi jenis, uji, lalu aktifkan |
+| GET | `/api/agents` | status koneksi tiap agen (kilo/opencode/forge) |
+| POST | `/api/agents/:agent/key` | uji lalu simpan kunci khusus satu agen |
+| POST | `/api/agents/:agent/clear` | hapus kunci agen, kembali ke akun/rute bersama |
 | POST | `/api/research` | `{question, messages[]}` → jawaban + `sources[]` |
 | GET | `/api/auth/session` | status sesi: mode `free` / `key` / `oauth`, kuota |
 | GET | `/api/auth/providers` | provider login yang kredensialnya tersedia |
