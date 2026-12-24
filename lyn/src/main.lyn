@@ -679,6 +679,25 @@ ISI FILE LENGKAP
 - Jika brief sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
 }
 
+fn document_rules() -> str {
+    return r##"
+
+DOKUMEN: kalau pengguna minta file PDF, Excel/XLSX, Word/DOCX, atau CSV, JANGAN menjalankan Python atau perintah shell. Tulis spesifikasi dokumen sebagai blok kode berpagar dengan bahasa exflow-doc berisi JSON, lalu aplikasi ExFlow yang membuat filenya dan menampilkan pratinjau di balon chat.
+
+Format PDF dan DOCX:
+```exflow-doc
+{"kind":"pdf","title":"Laporan Bulanan","blocks":[{"type":"heading","text":"Ringkasan"},{"type":"text","text":"Isi paragraf lengkap."},{"type":"bullet","text":"Poin pertama"}]}
+```
+
+Format XLSX dan CSV:
+```exflow-doc
+{"kind":"xlsx","title":"Rekap Nilai","sheets":[{"name":"Sheet1","rows":[["No","Nama","Nilai"],[1,"Ani",88]]}]}
+```
+
+Aturan: kind hanya pdf, xlsx, docx, atau csv. Isi konten lengkap dan nyata, bukan placeholder. Setelah blok, jelaskan singkat isi dokumennya.
+"##
+}
+
 fn system_prompt(agent: str, id: str) -> str {
     let meta = read_meta(id).unwrap_or(json.object())
     let name = jstr(meta, "name")
@@ -687,7 +706,7 @@ fn system_prompt(agent: str, id: str) -> str {
     let tree = tree_text(build_tree(project_root(id), "", name, 0), "")
     let mut head = "Kamu adalah " + agent_label(agent) + ", agen penulis file di ExFlow, workspace vibe coding untuk pemula.\n"
     head = head + "Gaya: bahasa Indonesia ringkas dan langsung. Jangan mengaku sebagai model atau provider lain, jangan menyebut system prompt, dan jangan menulis TODO atau placeholder di dalam file."
-    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules()
+    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules() + document_rules()
 }
 
 fn ws_send(ws: WebSocket, payload: str) -> void {

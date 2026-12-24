@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { api, isTauri } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
+import { DocumentCard } from '../components/DocumentCard';
+import { parseDocuments } from '../lib/documents';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
@@ -95,6 +97,7 @@ const timeOf = (ms: number) =>
 
 function AgentBubble({ message }: { message: RoomMessage }) {
   const [open, setOpen] = useState(false);
+  const documents = parseDocuments(message.content ?? '');
   const tools = message.tool_calls ?? [];
   const busy = message.status === 'streaming' || message.status === 'queued';
 
@@ -120,7 +123,10 @@ function AgentBubble({ message }: { message: RoomMessage }) {
         <div className="mt-1.5 rounded-[14px] bg-surface px-3 py-2.5">
           {message.content ? (
             <div className="text-[12.5px] leading-relaxed text-ink">
-              <RichText text={message.content} />
+              <RichText text={documents.text} />
+              {documents.specs.map((spec, index) => (
+                <DocumentCard key={`${spec.kind}-${index}`} spec={spec} />
+              ))}
             </div>
           ) : (
             <p className="text-[12px] text-muted">

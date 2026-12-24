@@ -20,6 +20,28 @@ import { AGENTS, agentMeta } from '../data/agents';
 import { isTauri } from '../lib/api';
 import { useExFlow } from '../lib/store';
 import type { AgentId, AgentMode, ChatMessage, ToolEvent } from '../lib/types';
+import { DocumentCard } from '../components/DocumentCard';
+import { parseDocuments, type DocSpec } from '../lib/documents';
+
+const DEMO_SPECS: DocSpec[] = [
+  { kind: 'pdf', title: 'Laporan Penjualan Maret', blocks: [
+    { type: 'heading', text: 'Ringkasan Eksekutif' },
+    { type: 'text', text: 'Penjualan naik 18% dibanding Februari dengan total Rp 142.500.000 dari 96 transaksi.' },
+    { type: 'heading', text: 'Temuan' },
+    { type: 'bullet', text: 'Produk terlaris: Paket Kelas A (34 unit).' },
+    { type: 'bullet', text: 'Rata-rata nilai transaksi Rp 1.484.000.' },
+  ] },
+  { kind: 'xlsx', title: 'Rekap Siswa Kelas', sheets: [
+    { name: 'Kelas A', rows: [['No', 'Nama', 'Nilai'], [1, 'Ani', 88], [2, 'Budi', 92]] },
+    { name: 'Kelas B', rows: [['No', 'Nama', 'Nilai'], [1, 'Citra', 79], [2, 'Dewi', 85]] },
+  ] },
+  { kind: 'docx', title: 'Surat Undangan Rapat', blocks: [
+    { type: 'heading', text: 'Kepada Yth. Orang Tua Siswa' },
+    { type: 'text', text: 'Kami mengundang Bapak/Ibu pada rapat evaluasi belajar tanggal 12 Januari 2027 pukul 09.00 WIB.' },
+    { type: 'bullet', text: 'Membawa buku laporan belajar.' },
+  ] },
+  { kind: 'csv', title: 'Daftar Hadir', sheets: [{ name: 'Hadir', rows: [['No', 'Nama', 'Status'], [1, 'Ani', 'Hadir'], [2, 'Budi', 'Izin']] }] },
+];
 import { AgentLogo } from '../components/Logos';
 import { Segmented, Sheet } from '../components/Ui';
 import { ConnectionSheet } from '../components/ConnectionSheet';
@@ -79,6 +101,7 @@ function Avatar({ mode, size = 26 }: { mode: AgentMode; size?: number }) {
 }
 
 function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
+  const documents = parseDocuments(message.text ?? '');
   if (message.role === 'system') {
     return (
       <p className="mx-auto max-w-[92%] rounded-full bg-elevated px-3 py-1 text-center text-[10.5px] leading-relaxed text-muted">
@@ -101,7 +124,10 @@ function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
     <div className="flex items-start gap-2">
       <Avatar mode={mode} size={26} />
       <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] bg-surface px-3 py-2 shadow-card">
-        <RichText text={prose(message.text)} />
+        <RichText text={prose(documents.text)} />
+        {documents.specs.map((spec, index) => (
+          <DocumentCard key={`${spec.kind}-${index}`} spec={spec} />
+        ))}
         {message.tools && <ToolList tools={message.tools} />}
         {message.sources && message.sources.length > 0 && (
           <div className="mt-2 space-y-1 rounded-[10px] bg-white/[0.04] p-2">
@@ -305,6 +331,15 @@ export function AgentPage() {
               </div>
             )}
           </div>
+
+          {new URLSearchParams(window.location.search).get('demo') === 'docs' && (
+            <div className="space-y-2 px-1 pb-2">
+              <p className="text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">Demo pratinjau dokumen</p>
+              {DEMO_SPECS.map((spec) => (
+                <DocumentCard key={spec.kind} spec={spec} />
+              ))}
+            </div>
+          )}
 
           <div className="bg-surface p-2">
             <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto">
