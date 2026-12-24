@@ -164,6 +164,15 @@ jobs:
           python3 -c "import PIL" 2>/dev/null || pip install --quiet pillow
           python3 scripts/audit-apk-icon.py "$APK" "$BT"
 
+          echo "== 2c. runtime config =="
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          if ! grep -qE 'usesCleartextTraffic\(0x[0-9a-f]+\)=\(type 0x12\)0xffffffff' manifest.txt \
+            && ! grep -q 'usesCleartextTraffic(0x[0-9a-f]*)=true' manifest.txt; then
+            fail "cleartext traffic is disabled; engine previews would not load"
+          fi
+          unzip -p "$APK" 'classes*.dex' | grep -qa 'com/exelyn/exflow/InstallerPlugin' \
+            || fail "InstallerPlugin missing from the dex; in-app updates would crash startup"
+
           echo "== 3. engine and Rust core =="
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow-server.so' || fail "Lyn engine (libexflow-server.so) missing"
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow_lib.so' || fail "Rust core (libexflow_lib.so) missing"
