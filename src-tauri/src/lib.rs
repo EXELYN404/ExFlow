@@ -53,6 +53,12 @@ fn start_engine(app: AppHandle, state: State<'_, EngineState>) -> Result<String,
     }
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    // Keys live in <data_dir>/.exflow/config.json; keep the folder owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
+    }
 
     let sidecar = app
         .shell()

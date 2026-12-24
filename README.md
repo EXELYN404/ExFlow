@@ -79,8 +79,9 @@ Salin `.env.example` menjadi `.env` di folder kerja engine. Isi yang opsional:
 `NVIDIA_API_KEY` (khusus mode Exelyn Research), `TAVILY_API_KEY` (pencarian
 paling stabil), `EXFLOW_FREE_BASE` dan `EXFLOW_FREE_FALLBACKS` (rute gratis).
 
-Kunci yang ditempel di aplikasi disimpan ke `.exflow/config.json` dengan izin
-`600`. Login OpenRouter memakai OAuth PKCE di browser sistem; daftarkan redirect
+Kunci yang ditempel di aplikasi disimpan ke `.exflow/config.json` di dalam
+folder data aplikasi. Folder itu di-set `0700` oleh host Tauri, dan di Android
+berada di penyimpanan privat aplikasi (tidak bisa dibaca aplikasi lain). Login OpenRouter memakai OAuth PKCE di browser sistem; daftarkan redirect
 URI `http://127.0.0.1:12001/api/auth/callback`, lalu sesi terdeteksi otomatis
 lewat polling `/api/auth/session`.
 
