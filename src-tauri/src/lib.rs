@@ -297,6 +297,37 @@ fn save_certificate_png(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<
     Err(last_error)
 }
 
+/// Saves a generated document into Downloads/ExFlow so the user finds it in Files.
+#[tauri::command]
+fn save_document_file(app: AppHandle, filename: String, base64_data: String, mime_type: String) -> Result<String, String> {
+    use base64::Engine;
+    let safe: String = filename
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.split(',').last().unwrap_or("").trim())
+        .map_err(|e| e.to_string())?;
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().download_dir() {
+        dirs.push(dir.join("ExFlow"));
+    }
+    if let Ok(dir) = app.path().app_data_dir() {
+        dirs.push(dir.join("documents"));
+    }
+    let _ = mime_type;
+    for dir in dirs {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let path = dir.join(&safe);
+        if std::fs::write(&path, &bytes).is_ok() {
+            return Ok(path.to_string_lossy().to_string());
+        }
+    }
+    Err("Gagal menyimpan dokumen".into())
+}
+
 /// Downloads the update APK into the app cache so the system installer can read it.
 #[tauri::command]
 async fn download_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
@@ -360,6 +391,7 @@ pub fn run() {
             host_mode_stop,
             save_export,
             save_certificate_png,
+            save_document_file,
             download_update,
             app_version
         ])
