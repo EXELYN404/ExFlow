@@ -14,7 +14,12 @@ WORKER_URL = "https://exflow-license.YOUR-SUBDOMAIN.workers.dev"
 NIM_MODEL = "meta/llama-3.3-70b-instruct"
 NIM_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 RESEARCH_DAILY_LIMIT = "20"
+AGENT_DAILY_LIMIT = "40"
 
 # Secrets (never commit): wrangler secret put EXFLOW_ADMIN_SECRET
 #                              wrangler secret put SESSION_SECRET
+# Free pool — set at least one, the worker falls back down the list:
+#                              wrangler secret put GEMINI_API_KEY
 #                              wrangler secret put NVIDIA_API_KEY
+#                              wrangler secret put OPENROUTER_API_KEY
+#                              wrangler secret put GROQ_API_KEY

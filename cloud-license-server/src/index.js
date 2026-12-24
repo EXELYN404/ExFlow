@@ -43,6 +43,107 @@ const formatCode = (raw) => {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const PROVIDERS = [
+  { id: 'gemini', key: 'GEMINI_API_KEY', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.0-flash' },
+  { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'meta/llama-3.3-70b-instruct' },
+  { id: 'openrouter', key: 'OPENROUTER_API_KEY', endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'meta-llama/llama-3.3-70b-instruct:free' },
+  { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', model: 'llama-3.3-70b-versatile' },
+];
+
+async function quota(env, token, bucket, limit) {
+  const key = `${bucket}:${today()}`;
+  const used = await env.DB.prepare('SELECT count FROM rate_limits WHERE session_token = ? AND day = ?').bind(token, key).first();
+  return { key, used: used?.count ?? 0, left: Math.max(0, limit - (used?.count ?? 0)) };
+}
+
+async function bump(env, token, key) {
+  await env.DB.prepare(
+    'INSERT INTO rate_limits (session_token, day, count) VALUES (?, ?, 1) ON CONFLICT(session_token, day) DO UPDATE SET count = count + 1',
+  ).bind(token, key).run();
+}
+
+/** Tries each configured provider in order; a 429/5xx moves to the next key. */
+async function agentProxy(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const token = String(body.session_token ?? '').trim();
+  const session = await verifySession(token, env.SESSION_SECRET);
+  if (!session) return json({ ok: false, error: 'unauthorized', message: 'Sesi lisensi tidak valid' }, 401);
+
+  const limit = Number(env.AGENT_DAILY_LIMIT || 40);
+  const q = await quota(env, token, 'agent', limit);
+  if (q.left <= 0) return json({ ok: false, error: 'quota', message: `Kuota agen harian habis (${limit}/hari)` }, 429);
+
+  const messages = Array.isArray(body.messages) && body.messages.length
+    ? body.messages
+    : [{ role: 'user', content: String(body.prompt ?? '') }];
+  const errors = [];
+  for (const provider of PROVIDERS) {
+    const key = env[provider.key];
+    if (!key) continue;
+    try {
+      const res = await fetch(provider.endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: body.model || provider.model, messages, temperature: 0.3, max_tokens: 1024 }),
+      });
+      if (!res.ok) {
+        errors.push(`${provider.id}:${res.status}`);
+        continue;
+      }
+      const data = await res.json();
+      const answer = data?.choices?.[0]?.message?.content ?? '';
+      if (!answer) {
+        errors.push(`${provider.id}:empty`);
+        continue;
+      }
+      await bump(env, token, q.key);
+      return json({ ok: true, answer, provider: provider.id, remaining: q.left - 1 });
+    } catch (error) {
+      errors.push(`${provider.id}:network`);
+    }
+  }
+  return json({ ok: false, error: 'no_provider', message: 'Semua provider sedang sibuk', detail: errors }, 503);
+}
+
+const slugify = (raw) =>
+  String(raw ?? '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) ||
+  `site-${Math.random().toString(36).slice(2, 8)}`;
+
+async function publish(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const token = String(body.session_token ?? '').trim();
+  const session = await verifySession(token, env.SESSION_SECRET);
+  if (!session) return json({ ok: false, error: 'unauthorized', message: 'Sesi lisensi tidak valid' }, 401);
+
+  const files = body.files && typeof body.files === 'object' ? body.files : {};
+  if (!files['index.html']) return json({ ok: false, error: 'empty', message: 'index.html wajib ada' }, 400);
+
+  const slug = `${slugify(body.slug || session.code.replace(/^EXFLOW-/, 'app-'))}-${Math.random().toString(36).slice(2, 6)}`;
+  await env.DB.prepare('INSERT INTO sites (slug, owner_code, files, created_at) VALUES (?, ?, ?, ?)')
+    .bind(slug, session.code, JSON.stringify(files), Date.now())
+    .run();
+  return json({ ok: true, slug, url: `${new URL(request.url).origin}/p/${slug}` });
+}
+
+async function serveSite(env, slug, path) {
+  const row = await env.DB.prepare('SELECT files FROM sites WHERE slug = ?').bind(slug).first();
+  if (!row) return text('404 — situs tidak ditemukan', 404, 'text/html; charset=utf-8');
+  let files;
+  try {
+    files = JSON.parse(row.files);
+  } catch {
+    return text('404 — bundel rusak', 404);
+  }
+  const wanted = path && path !== '/' ? path.replace(/^\/+/, '') : 'index.html';
+  const content = files[wanted] ?? files['index.html'] ?? '';
+  const type = wanted.endsWith('.css') ? 'text/css; charset=utf-8'
+    : wanted.endsWith('.js') ? 'application/javascript; charset=utf-8'
+    : wanted.endsWith('.json') ? 'application/json; charset=utf-8'
+    : wanted.endsWith('.svg') ? 'image/svg+xml'
+    : 'text/html; charset=utf-8';
+  return text(content, 200, type);
+}
+
 async function hmac(payload, secret) {
   const key = await crypto.subtle.importKey(
     'raw',
@@ -358,6 +459,17 @@ export default {
     }
     if (pathname === '/api/research' && request.method === 'POST') {
       return research(request, env);
+    }
+    if (pathname === '/api/agent/proxy' && request.method === 'POST') {
+      return agentProxy(request, env);
+    }
+    if (pathname === '/api/publish' && request.method === 'POST') {
+      return publish(request, env);
+    }
+    if (pathname.startsWith('/p/') && request.method === 'GET') {
+      const rest = pathname.slice(3);
+      const slash = rest.indexOf('/');
+      return serveSite(env, slash === -1 ? rest : rest.slice(0, slash), slash === -1 ? '' : rest.slice(slash));
     }
 
     if (pathname.startsWith('/api/admin/')) {

@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { publishSite } from '../lib/cloud';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
@@ -641,6 +642,45 @@ export function RuangPage() {
     </div>
   );
 
+  const [previewError, setPreviewError] = useState('');
+  const [published, setPublished] = useState('');
+  const previewRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    if (right !== 'preview') return;
+    const frame = previewRef.current;
+    const win = frame?.contentWindow as (Window & typeof globalThis & { __exflowHooked?: boolean }) | null;
+    if (!win || win.__exflowHooked) return;
+    win.__exflowHooked = true;
+    const report = (message: string) => setPreviewError(message.slice(0, 600));
+    win.addEventListener('error', (event) => report(`${(event as ErrorEvent).message} @ ${(event as ErrorEvent).filename}:${(event as ErrorEvent).lineno}`));
+    win.addEventListener('unhandledrejection', (event) => report(`Promise: ${String((event as PromiseRejectionEvent).reason)}`));
+    const original = win.console.error;
+    win.console.error = (...args: unknown[]) => {
+      report(args.map((a) => String(a)).join(' '));
+      original(...args);
+    };
+  }, [right, data?.room.project_id]);
+
+  const magicFix = async () => {
+    if (!identity || !data || !previewError) return;
+    const text = `Error terdeteksi di Live Preview. Perbaiki lalu jalankan ulang:\n\n${previewError}`;
+    setPreviewError('');
+    await api.post(`/rooms/${data.room.id}/agent`, { user_id: identity.id, text, model_id: preferredModel, agent });
+  };
+
+  const publish = async () => {
+    if (!data) return;
+    try {
+      const html = await (await fetch(`/preview/${data.room.project_id}/index.html`)).text();
+      const res = await publishSite({ 'index.html': html }, data.room.project_id);
+      setPublished(res.url);
+      await navigator.clipboard?.writeText(res.url).catch(() => undefined);
+    } catch (cause) {
+      setPublished(cause instanceof Error ? `Gagal: ${cause.message}` : 'Gagal publish');
+    }
+  };
+
   const live = (
     <div className="flex min-h-0 flex-1 flex-col p-2">
       <Segmented
@@ -655,7 +695,18 @@ export function RuangPage() {
       <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
         {right === 'preview' && (
           <>
+            {previewError && (
+              <button
+                type="button"
+                onClick={() => void magicFix()}
+                className="mb-1.5 w-full rounded-[10px] bg-elevated px-3 py-2 text-left text-[10.5px] font-semibold text-ink"
+              >
+                Error terdeteksi — Klik untuk Perbaiki Otomatis
+                <span className="mt-0.5 block truncate font-normal text-silver">{previewError}</span>
+              </button>
+            )}
             <iframe
+              ref={previewRef}
               title="Live preview"
               src={`/preview/${data.room.project_id}/index.html`}
               className="min-h-0 w-full flex-1 rounded-[12px] border-0 bg-white"
@@ -667,6 +718,16 @@ export function RuangPage() {
             >
               <RefreshCw size={10} /> Muat ulang
             </button>
+            <button
+              type="button"
+              onClick={() => void publish()}
+              className="mt-1.5 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
+            >
+              Publish ke Web
+            </button>
+            {published && (
+              <p className="mt-1 truncate text-center text-[9.5px] text-silver">{published}</p>
+            )}
           </>
         )}
         {right === 'code' && <CodeViewer projectId={data.room.project_id} />}

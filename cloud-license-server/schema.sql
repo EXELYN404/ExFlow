@@ -17,3 +17,12 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (session_token, day)
 );
+
+CREATE TABLE IF NOT EXISTS sites (
+  slug TEXT PRIMARY KEY,
+  owner_code TEXT NOT NULL,
+  files TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sites_owner ON sites (owner_code);

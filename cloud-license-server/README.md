@@ -19,7 +19,10 @@ npx wrangler d1 execute exflow-license --remote --file=./schema.sql
 # 3. secrets (never commit these)
 npx wrangler secret put EXFLOW_ADMIN_SECRET   # password for /admin
 npx wrangler secret put SESSION_SECRET        # signs session tokens, any long random string
-npx wrangler secret put NVIDIA_API_KEY        # used only by /api/research
+npx wrangler secret put NVIDIA_API_KEY        # used by /api/research and the pool
+npx wrangler secret put GEMINI_API_KEY        # pool provider 1
+npx wrangler secret put OPENROUTER_API_KEY    # pool provider 3
+npx wrangler secret put GROQ_API_KEY          # pool provider 4
 
 # 4. ship it
 npx wrangler deploy
@@ -47,6 +50,9 @@ to the local Lyn engine, so development keeps working without the cloud.
 | POST | `/api/license/activate` | public | binds a code to one device, returns `session_token` |
 | GET | `/api/license/check?token=` | public | validates a stored session token |
 | POST | `/api/research` | `session_token` body | NVIDIA NIM proxy, 20 messages/day per token |
+| POST | `/api/agent/proxy` | `session_token` body | managed free pool (Gemini → NVIDIA → OpenRouter → Groq), 40/day |
+| POST | `/api/publish` | `session_token` body | stores `{files}` and returns `https://…/p/<slug>` |
+| GET | `/p/<slug>` | public | serves the published static bundle |
 | GET | `/admin` | secret in the page | browser console for codes and resets |
 
 ## Local development
