@@ -54,6 +54,13 @@ jobs:
           git clone --depth 1 https://github.com/Exelyn-Research/lyn-lang.git .lyn-toolchain
           make -C .lyn-toolchain -j"$(nproc)"
 
+      - name: Android TLS deps (curl + mbedTLS)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          bash scripts/build-curl-android.sh arm64-v8a
+          bash scripts/build-curl-android.sh x86_64
+
       - name: Lyn sidecars per ABI
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}

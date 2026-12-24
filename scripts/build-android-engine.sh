@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Cross-compiles the Lyn sidecar for Android ABIs. Requires ANDROID_NDK_HOME.
+# Cross-compiles the Lyn sidecar for Android ABIs. Requires ANDROID_NDK_HOME and
+# the curl/mbedTLS prefix produced by scripts/build-curl-android.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,17 +12,26 @@ if [ -z "$LYN_BIN" ]; then
 fi
 
 TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-mkdir -p src-tauri/binaries
+mkdir -p src-tauri/binaries build/android-cc
 
 build_abi() {
-  local target="$1" clang="$2"
-  LYN_CC="$TOOLCHAIN/$clang" "$LYN_BIN" build lyn/src/main.lyn --release \
+  local target="$1" abi="$2" clang="$3"
+  local deps="$PWD/build/android-deps/$abi"
+  local shim="$PWD/build/android-cc/$abi"
+  if [ ! -d "$deps/lib" ]; then
+    echo "missing curl deps for $abi: run scripts/build-curl-android.sh $abi" >&2
+    exit 1
+  fi
+  printf '#!/bin/sh\nEXFLOW_REAL_CC="%s" EXFLOW_DEPS="%s" exec python3 "%s" "$@"\n' \
+    "$TOOLCHAIN/$clang" "$deps" "$PWD/scripts/android-cc-shim.py" > "$shim"
+  chmod +x "$shim"
+  LYN_CC="$shim" "$LYN_BIN" build lyn/src/main.lyn --release \
     -o "src-tauri/binaries/exflow-server-$target"
   echo "built -> src-tauri/binaries/exflow-server-$target"
 }
 
-build_abi aarch64-linux-android aarch64-linux-android24-clang
-build_abi x86_64-linux-android x86_64-linux-android24-clang
+build_abi aarch64-linux-android arm64-v8a aarch64-linux-android24-clang
+build_abi x86_64-linux-android x86_64 x86_64-linux-android24-clang
 
 bash scripts/patch-android-cleartext.sh
 echo "Now run: npx tauri android build"
