@@ -25,7 +25,9 @@ build_abi() {
   printf '#!/bin/sh\nEXFLOW_REAL_CC="%s" EXFLOW_DEPS="%s" exec python3 "%s" "$@"\n' \
     "$TOOLCHAIN/$clang" "$deps" "$PWD/scripts/android-cc-shim.py" > "$shim"
   chmod +x "$shim"
-  LYN_CC="$shim" "$LYN_BIN" build lyn/src/main.lyn --release \
+  # Lyn caches runtime objects per source hash, not per target, so each ABI needs
+  # its own cache directory.
+  LYN_CACHE_DIR="$PWD/build/lyn-cache/$abi" LYN_CC="$shim" "$LYN_BIN" build lyn/src/main.lyn --release \
     -o "src-tauri/binaries/exflow-server-$target"
   echo "built -> src-tauri/binaries/exflow-server-$target"
 }
