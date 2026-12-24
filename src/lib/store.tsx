@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { agentSocketUrl, api, openExternal, previewUrl, saveExport } from './api';
 import { createZip } from './zip';
 import type {
+  AgentConnection,
   AgentId,
   AgentMode,
   AuthProvider,
@@ -58,6 +59,10 @@ type Store = {
   signOut: () => Promise<void>;
   saveKey: (key: string) => Promise<{ ok: boolean; message: string }>;
   refreshSession: () => Promise<void>;
+  agents: AgentConnection[];
+  refreshAgents: () => Promise<void>;
+  saveAgentKey: (agent: AgentId, key: string) => Promise<{ ok: boolean; message: string }>;
+  clearAgentKey: (agent: AgentId) => Promise<void>;
   loginPending: string | null;
   draft: string;
   setDraft: (value: string) => void;
@@ -109,6 +114,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     return saved === 'exelyn' || saved === 'kilo' || saved === 'opencode' || saved === 'forge' ? saved : 'exelyn';
   });
   const [session, setSession] = useState<Session | null>(null);
+  const [agents, setAgents] = useState<AgentConnection[]>([]);
   const [authProviders, setAuthProviders] = useState<AuthProvider[]>([]);
   const [loginPending, setLoginPending] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -199,6 +205,15 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshAgents = useCallback(async () => {
+    try {
+      const res = await api.get<{ agents: AgentConnection[] }>('/agents');
+      setAgents(res.agents);
+    } catch {
+      setAgents([]);
+    }
+  }, []);
+
   const loadAuthProviders = useCallback(async () => {
     try {
       const res = await api.get<{ providers: AuthProvider[] }>('/auth/providers');
@@ -222,10 +237,11 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     void loadProviders();
     void loadAuthProviders();
     void refreshSession();
+    void refreshAgents();
     void checkHealth();
     const timer = window.setInterval(() => void checkHealth(), 20000);
     return () => window.clearInterval(timer);
-  }, [refresh, loadSettings, loadProviders, loadAuthProviders, refreshSession, checkHealth]);
+  }, [refresh, loadSettings, loadProviders, loadAuthProviders, refreshSession, refreshAgents, checkHealth]);
 
   // Login finishes in the system browser; poll the engine until the token lands.
   useEffect(() => {
@@ -459,6 +475,39 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     [loadSettings, notify, refreshSession],
   );
 
+  const saveAgentKey = useCallback(
+    async (agentId: AgentId, key: string) => {
+      try {
+        const res = await api.post<{ ok: boolean; message: string; agents: AgentConnection[] }>(
+          `/agents/${agentId}/key`,
+          { api_key: key },
+        );
+        setAgents(res.agents);
+        notify(res.message);
+        await refreshSession();
+        return { ok: res.ok, message: res.message };
+      } catch (err) {
+        const message = errorText(err);
+        notify(message);
+        return { ok: false, message };
+      }
+    },
+    [notify, refreshSession],
+  );
+
+  const clearAgentKey = useCallback(
+    async (agentId: AgentId) => {
+      try {
+        const res = await api.post<{ agents: AgentConnection[] }>(`/agents/${agentId}/clear`, {});
+        setAgents(res.agents);
+        notify('Kunci agen diputus');
+      } catch (err) {
+        notify(errorText(err));
+      }
+    },
+    [notify],
+  );
+
   const stopRun = useCallback(() => {
     socketRef.current?.close();
     socketRef.current = null;
@@ -635,6 +684,10 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     signOut,
     saveKey,
     refreshSession,
+    agents,
+    refreshAgents,
+    saveAgentKey,
+    clearAgentKey,
     loginPending,
     draft,
     setDraft,

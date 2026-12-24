@@ -741,11 +741,11 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "error", "Tulis dulu permintaan untuk agen")
         return 0
     }
-    let conf = load_conf()
+    let conf = agent_conf(load_conf(), agent)
     let key = jstr(conf, "api_key").trim()
     let provider = conf_provider(conf)
     if key.len() == 0 && provider != "free" && provider != "custom" {
-        agent_event(ws, "error", "Hubungkan akun dulu atau pakai mode gratis lewat tombol koneksi.")
+        agent_event(ws, "error", "Sambungkan akun untuk " + agent_label(agent) + " dulu lewat tombol di baris agen.")
         return 0
     }
     let base = base_for(conf)
@@ -782,7 +782,12 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
                 if status != 200 {
                     let text = r.text()
                     let short = if text.len() > 300 { text.slice(0, 300) + "..." } else { text }
-                    agent_event(ws, "error", "Provider menolak permintaan (HTTP " + status.to_str() + "): " + short)
+                    let hint = if status == 429 {
+                        "Kuota rute gratis untuk " + agent_label(agent) + " habis. Sambungkan akun lewat tombol di baris agen lalu ulangi. "
+                    } else {
+                        ""
+                    }
+                    agent_event(ws, "error", hint + "Provider menolak permintaan (HTTP " + status.to_str() + "): " + short)
                     failed = true
                 } else {
                     let parsed = json.parse_or(r.text(), json.object())
@@ -1623,6 +1628,113 @@ fn detect_provider(key: str) -> str {
     return "custom"
 }
 
+fn valid_agent_id(a: str) -> bool {
+    let id = a.trim()
+    return id == "kilo" || id == "opencode" || id == "forge"
+}
+
+fn agent_conf(conf: Json, agent: str) -> Json {
+    let id = agent.trim()
+    if !valid_agent_id(id) { return conf }
+    let own = jstr(conf, "agent_" + id + "_api_key").trim()
+    if own.len() == 0 { return conf }
+    let c = json.parse_or(json.encode(conf), json.object())
+    json.set_str(c, "api_key", own)
+    json.set_str(c, "provider", jstr(conf, "agent_" + id + "_provider"))
+    json.set_str(c, "base_url", jstr(conf, "agent_" + id + "_base_url"))
+    let model = jstr(conf, "agent_" + id + "_model").trim()
+    if model.len() > 0 { json.set_str(c, "model", model) }
+    return c
+}
+
+fn agents_list() -> Json {
+    let c = load_conf()
+    let list = json.list()
+    for id in ["kilo", "opencode", "forge"] {
+        let conf = agent_conf(c, id)
+        let own = jstr(c, "agent_" + id + "_api_key").trim()
+        let key = jstr(conf, "api_key").trim()
+        let base = base_for(conf)
+        let o = json.object()
+        json.set_str(o, "id", id)
+        json.set_str(o, "name", agent_label(id))
+        json.set_str(o, "provider", conf_provider(conf))
+        json.set_bool(o, "own_key", own.len() > 0)
+        json.set_bool(o, "has_key", key.len() > 0)
+        json.set_str(o, "key_masked", mask_key(key))
+        json.set_str(o, "model", model_for(conf))
+        json.set_bool(o, "ready", base.len() > 0)
+        json.push(list, o)
+    }
+    return list
+}
+
+fn h_agents(req: Request) -> Response {
+    let o = json.object()
+    json.set(o, "agents", agents_list())
+    return ok_json(json.encode(o))
+}
+
+fn h_agent_key(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("").trim()
+    if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
+    let body = body_json(req)
+    let key = jstr(body, "api_key").trim()
+    if key.len() < 8 { return fail(400, "invalid_key", "Kunci terlalu pendek") }
+    let provider = detect_provider(key)
+    if provider == "nvidia" {
+        return fail(400, "nvidia_research", "Kunci nvapi- khusus Exelyn Research. Agen yang menulis file memakai kunci OpenRouter, Gemini, OpenCode, atau Base URL sendiri.")
+    }
+    let mut base = provider_base(provider)
+    if provider == "custom" {
+        base = jstr(body, "base_url").trim()
+        if base.len() == 0 { return fail(400, "need_base", "Kunci tidak dikenali. Isi Base URL provider untuk kunci jenis ini.") }
+    }
+    let probe = load_conf()
+    json.set_str(probe, "api_key", key)
+    json.set_str(probe, "provider", provider)
+    json.set_str(probe, "base_url", base)
+    json.set_str(probe, "model", "")
+    let model = model_for(probe)
+    let msgs = json.list()
+    json.push(msgs, chat_msg("user", "ping"))
+    let res = call_chat(base, key, model, msgs, 8)
+    let o = json.object()
+    if jbool(res, "ok") {
+        let mut c = load_conf()
+        json.set_str(c, "agent_" + agent + "_api_key", key)
+        json.set_str(c, "agent_" + agent + "_provider", provider)
+        json.set_str(c, "agent_" + agent + "_base_url", base)
+        json.set_str(c, "agent_" + agent + "_model", jstr(res, "model"))
+        if !save_conf(c) { return fail(500, "save_failed", "Gagal menyimpan kunci agen") }
+        json.set_bool(o, "ok", true)
+        json.set_str(o, "message", agent_label(agent) + " tersambung ke " + provider + " (" + jstr(res, "model") + ").")
+    } else {
+        let mut brief = jstr(res, "error").replace("\n", " ").replace("\t", " ").trim()
+        while brief.contains("  ") { brief = brief.replace("  ", " ") }
+        if brief.len() > 160 { brief = brief.slice(0, 160) + "…" }
+        json.set_bool(o, "ok", false)
+        json.set_str(o, "message", "Kunci ditolak untuk " + agent_label(agent) + ": " + brief)
+    }
+    json.set(o, "agents", agents_list())
+    return ok_json(json.encode(o))
+}
+
+fn h_agent_clear(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("").trim()
+    if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
+    let mut c = load_conf()
+    json.set_str(c, "agent_" + agent + "_api_key", "")
+    json.set_str(c, "agent_" + agent + "_provider", "")
+    json.set_str(c, "agent_" + agent + "_base_url", "")
+    json.set_str(c, "agent_" + agent + "_model", "")
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal memutus kunci agen") }
+    let out = json.object()
+    json.set_bool(out, "ok", true)
+    json.set(out, "agents", agents_list())
+    return ok_json(json.encode(out))
+}
+
 fn save_nvidia_key(key: str) -> Response {
     let prev = load_conf()
     let mut c = load_conf()
@@ -2101,6 +2213,9 @@ fn main() -> int {
     srv.get("/oauth/:provider/callback", h_oauth_callback)
     srv.post("/api/research", h_research)
     srv.post("/api/settings/key", h_settings_key)
+    srv.get("/api/agents", h_agents)
+    srv.post("/api/agents/:agent/key", h_agent_key)
+    srv.post("/api/agents/:agent/clear", h_agent_clear)
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)
     srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })

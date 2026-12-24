@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import kiloCode from '../assets/logos/kilo-code.svg';
 import opencodeLogo from '../assets/logos/opencode.svg';
 import googleLogo from '../assets/logos/google.svg';
@@ -51,8 +52,11 @@ function ForgeMark({ size = 26 }: { size?: number }) {
 
 /** Kilo's mark is dark on transparent, the other two are light: each gets a fitting tile. */
 export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: number }) {
+  const [broken, setBroken] = useState(false);
   const dark = agent.logo !== 'kilo';
   const ratio = agent.logo === 'opencode' ? 0.74 : 0.58;
+  const inline = agent.logo === 'forge' || broken;
+  const src = LOGO_SRC[agent.logo as keyof typeof LOGO_SRC];
   return (
     <span
       className={`grid shrink-0 place-items-center rounded-[10px] ${
@@ -60,12 +64,13 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
       }`}
       style={{ width: size, height: size }}
     >
-      {agent.logo === 'forge' ? (
+      {inline ? (
         <ForgeMark size={size * 0.62} />
       ) : (
         <img
-          src={LOGO_SRC[agent.logo]}
+          src={src}
           alt={LOGO_NAME[agent.logo]}
+          onError={() => setBroken(true)}
           style={{ width: size * ratio }}
           className="object-contain"
         />

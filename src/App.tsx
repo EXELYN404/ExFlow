@@ -5,7 +5,7 @@ import { KelasPage } from './pages/KelasPage';
 import { ProjekPage } from './pages/ProjekPage';
 import { AgentPage } from './pages/AgentPage';
 import { BrandMark } from './components/Logos';
-import { Dot, Sheet, Toast } from './components/Ui';
+import { Sheet, Toast } from './components/Ui';
 
 type Tab = 'kelas' | 'proyek' | 'agent';
 
@@ -91,12 +91,6 @@ function Shell() {
               Vibe Coding Workspace
             </p>
           </div>
-          <div className="hidden items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-1 sm:flex">
-            <Dot tone={health?.ok ? 'ok' : 'warn'} />
-            <span className="text-[10px] font-medium text-muted">
-              {health?.ok ? 'Engine aktif' : 'Engine tidak terjangkau'}
-            </span>
-          </div>
           <button
             type="button"
             onClick={() => setAbout(true)}
@@ -107,6 +101,12 @@ function Shell() {
           </button>
         </div>
       </header>
+
+      {health && !health.ok && (
+        <div className="shrink-0 border-b border-hairline bg-elevated px-4 py-1.5 text-[10.5px] text-danger">
+          Engine Lyn tidak merespons di 127.0.0.1:12001. Jalankan ulang aplikasi.
+        </div>
+      )}
 
       <main className="relative min-h-0 flex-1">
         {wide ? (

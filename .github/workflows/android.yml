@@ -2,10 +2,6 @@ name: android
 
 on:
   workflow_dispatch:
-  push:
-    branches: [master]
-    paths-ignore:
-      - '**.md'
 
 concurrency:
   group: android-${{ github.ref }}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -11,17 +11,19 @@ import {
   RefreshCw,
   Search,
   Terminal,
-  Settings2,
+  LogIn,
+  KeyRound,
   Square,
   Wand2,
 } from 'lucide-react';
 import { AGENTS, agentMeta } from '../data/agents';
 import { isTauri } from '../lib/api';
 import { useExFlow } from '../lib/store';
-import type { AgentMode, ChatMessage, ToolEvent } from '../lib/types';
+import type { AgentId, AgentMode, ChatMessage, ToolEvent } from '../lib/types';
 import { AgentLogo } from '../components/Logos';
 import { Segmented, Sheet } from '../components/Ui';
 import { ConnectionSheet } from '../components/ConnectionSheet';
+import { AgentAuthSheet } from '../components/AgentAuthSheet';
 import { RichText } from '../components/Code';
 
 const AGENT_SUGGESTIONS = ['Rapikan struktur folder', 'Ubah desain lebih modern', 'Perbaiki error di console'];
@@ -148,10 +150,12 @@ export function AgentPage() {
     clearChat,
     previewSrc,
     notify,
+    agents,
   } = useExFlow();
 
   const [view, setView] = useState<'chat' | 'preview'>('chat');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [authAgent, setAuthAgent] = useState<AgentId | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [device, setDevice] = useState<'phone' | 'desktop'>('phone');
@@ -163,13 +167,15 @@ export function AgentPage() {
     if (node) node.scrollTop = node.scrollHeight;
   }, [messages, run]);
 
-  const connection = useMemo(() => {
-    if (!session) return { label: 'Engine offline', live: false };
-    if (session.mode !== 'free' && session.has_key) {
-      return { label: session.name || session.email || 'Terhubung', live: true };
-    }
-    return { label: 'Gratis aktif', live: true };
-  }, [session]);
+  const accountKey = Boolean(session && session.mode !== 'free' && session.has_key);
+  const current = mode === 'exelyn' ? null : agents.find((item) => item.id === mode) ?? null;
+
+  const entryLabel = () => {
+    if (mode === 'exelyn') return session?.nvidia ? 'NVIDIA riset' : 'Riset gratis';
+    if (current?.own_key) return `Kunci ${current.name}`;
+    if (accountKey) return session?.name || session?.email || 'Akun';
+    return `Masuk ${modeName(mode)}`;
+  };
 
   const canSend = !running && draft.trim().length > 0 && (mode === 'exelyn' || Boolean(selected));
   const suggestions = mode === 'exelyn' ? RESEARCH_SUGGESTIONS : AGENT_SUGGESTIONS;
@@ -205,13 +211,15 @@ export function AgentPage() {
 
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => (mode === 'exelyn' ? setSettingsOpen(true) : setAuthAgent(mode))}
           className="flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-surface py-1.5 pl-2 pr-1.5 transition active:scale-[.98]"
-          aria-label="Koneksi model"
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${connection.live ? 'bg-success' : 'bg-silver'}`} />
-          <span className="hidden text-[10px] font-medium text-muted sm:block">{connection.label}</span>
-          <Settings2 size={11} className="text-silver" />
+          {current?.own_key || accountKey || (mode === 'exelyn' && session?.nvidia) ? (
+            <KeyRound size={11} className="text-silver" />
+          ) : (
+            <LogIn size={11} className="text-silver" />
+          )}
+          <span className="max-w-[92px] truncate text-[10px] font-medium text-muted">{entryLabel()}</span>
         </button>
       </div>
 
@@ -405,6 +413,12 @@ export function AgentPage() {
         </section>
       )}
 
+      <AgentAuthSheet
+        agent={authAgent ?? 'kilo'}
+        open={authAgent !== null}
+        onClose={() => setAuthAgent(null)}
+      />
+
       <ConnectionSheet
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -445,29 +459,52 @@ export function AgentPage() {
             {mode === 'exelyn' && <Check size={15} className="text-ink" />}
           </button>
 
-          {AGENTS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setMode(item.id);
-                setModeOpen(false);
-              }}
-              className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[14px] border border-hairline px-3 py-2.5 text-left transition ${
-                mode === item.id ? 'bg-white/[0.07]' : 'bg-surface'
-              }`}
-            >
-              <AgentLogo agent={item} size={30} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[12.5px] font-semibold text-ink">{item.name}</span>
-                <span className="block truncate text-[10.5px] text-muted">{item.strength}</span>
-              </span>
-              {mode === item.id && (
-                <span className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-ink" />
-              )}
-              {mode === item.id && <Check size={15} className="text-ink" />}
-            </button>
-          ))}
+          {AGENTS.map((item) => {
+            const state = agents.find((entry) => entry.id === item.id);
+            const own = Boolean(state?.own_key);
+            return (
+              <div
+                key={item.id}
+                className={`relative flex items-center gap-2 overflow-hidden rounded-[14px] border border-hairline px-3 py-2.5 ${
+                  mode === item.id ? 'bg-white/[0.07]' : 'bg-surface'
+                }`}
+              >
+                {mode === item.id && (
+                  <span className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-ink" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(item.id);
+                    setModeOpen(false);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                >
+                  <AgentLogo agent={item} size={30} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-semibold text-ink">{item.name}</span>
+                    <span className="block truncate text-[10.5px] text-muted">
+                      {own
+                        ? `${state?.key_masked} · ${state?.model}`
+                        : accountKey
+                          ? `Ikut akun ${session?.name || session?.email || ''}`.trim()
+                          : `${item.strength} · rute gratis`}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModeOpen(false);
+                    setAuthAgent(item.id);
+                  }}
+                  className="shrink-0 rounded-full border border-hairline bg-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition active:scale-95"
+                >
+                  {own ? 'Kelola' : 'Masuk'}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </Sheet>
 

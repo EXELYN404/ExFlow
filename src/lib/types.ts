@@ -101,6 +101,17 @@ export type Session = {
 
 export type AuthProvider = { id: string; label: string; configured: boolean };
 
+export type AgentConnection = {
+  id: AgentId;
+  name: string;
+  provider: string;
+  own_key: boolean;
+  has_key: boolean;
+  key_masked: string;
+  model: string;
+  ready: boolean;
+};
+
 export type ResearchReply = {
   ok: boolean;
   answer: string;
