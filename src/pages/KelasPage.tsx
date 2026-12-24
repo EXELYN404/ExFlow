@@ -20,18 +20,18 @@ import { Segmented } from '../components/Ui';
 
 const CERT_W = 1600;
 const CERT_H = 1130;
-const SERIF = 'Georgia, "Times New Roman", "DejaVu Serif", serif';
+const SANS = 'Inter, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
 
 // Exact geometry of BrandMark in src/components/Logos.tsx (32x32 viewBox).
 const BRAND_CHEVRONS = 'M13.6 8.6 9.4 14l4.2 5.4M18.4 8.6 22.6 14l-4.2 5.4';
 const BRAND_BOOK_LEFT = 'M7.2 20.9 14.9 22.9v3.6L7.2 24.5z';
 const BRAND_BOOK_RIGHT = 'M24.8 20.9 17.1 22.9v3.6l7.7-2z';
 
-function tracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number) {
+function tracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number, align: 'center' | 'left' = 'center') {
   const chars = Array.from(text);
   const widths = chars.map((char) => ctx.measureText(char).width);
   const total = widths.reduce((sum, width) => sum + width, 0) + spacing * (chars.length - 1);
-  let x = cx - total / 2;
+  let x = align === 'left' ? cx : cx - total / 2;
   ctx.textAlign = 'left';
   chars.forEach((char, index) => {
     ctx.fillText(char, x, y);
@@ -161,8 +161,8 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
   tracked(ctx, 'EXELYN RESEARCH • OFFICIAL CERTIFICATION', cx, 218, 5.8);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `600 70px ${SERIF}`;
-  tracked(ctx, 'CERTIFICATE OF COMPLETION', cx, 320, 3.2);
+  ctx.font = `700 68px ${SANS}`;
+  tracked(ctx, 'CERTIFICATE OF COMPLETION', cx, 320, 4);
 
   ctx.fillStyle = '#8A8A93';
   ctx.font = '500 13px Inter, system-ui, sans-serif';
@@ -172,11 +172,11 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
   ctx.font = '500 12px Inter, system-ui, sans-serif';
   tracked(ctx, 'THIS IS TO CERTIFY THAT', cx, 448, 7);
 
-  let size = 80;
-  ctx.font = `600 ${size}px ${SERIF}`;
+  let size = 72;
+  ctx.font = `600 ${size}px ${SANS}`;
   while (ctx.measureText(name).width > 1040 && size > 40) {
     size -= 3;
-    ctx.font = `600 ${size}px ${SERIF}`;
+    ctx.font = `600 ${size}px ${SANS}`;
   }
   ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
@@ -192,7 +192,7 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
   ctx.fill();
 
   ctx.fillStyle = '#A1A1AA';
-  ctx.font = `400 22px ${SERIF}`;
+  ctx.font = `300 22px ${SANS}`;
   ctx.textAlign = 'center';
   [
     'Has successfully completed the 12-Module Intensive Curriculum in Modern',
@@ -200,89 +200,69 @@ function drawCertificate(name: string, certId: string, issuedAt: number) {
     'using ExFlow Studio.',
   ].forEach((line, index) => ctx.fillText(line, cx, 660 + index * 37));
 
-  const leftX = 300;
+  const leftX = 150;
+  ctx.textAlign = 'left';
   ctx.fillStyle = '#52525B';
-  ctx.font = '500 11px Inter, system-ui, sans-serif';
-  tracked(ctx, 'CREDENTIAL ID', leftX, 900, 4.8);
+  ctx.font = '600 11px Inter, system-ui, sans-serif';
+  tracked(ctx, 'CREDENTIAL ID', leftX, 888, 4.8, 'left');
   ctx.fillStyle = '#E4E4E7';
-  ctx.font = '500 20px "SFMono-Regular", ui-monospace, Menlo, monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText(certId, leftX, 936);
+  ctx.font = '500 21px "SFMono-Regular", ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(certId, leftX, 926);
   ctx.fillStyle = '#52525B';
-  ctx.font = '500 11px Inter, system-ui, sans-serif';
-  tracked(ctx, 'DATE OF ISSUE', leftX, 980, 4.8);
+  ctx.font = '600 11px Inter, system-ui, sans-serif';
+  tracked(ctx, 'DATE OF ISSUE', leftX, 972, 4.8, 'left');
   ctx.fillStyle = '#A1A1AA';
   ctx.font = '400 18px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
   ctx.fillText(
     new Date(issuedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }),
     leftX,
-    1008,
+    1006,
   );
 
-  const sealY = 924;
+  const sealX = 1180;
+  const sealY = 876;
   ctx.strokeStyle = metallic(ctx);
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.arc(cx, sealY, 112, 0, Math.PI * 2);
+  ctx.arc(sealX, sealY, 82, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.arc(cx, sealY, 96, 0, Math.PI * 2);
+  ctx.arc(sealX, sealY, 70, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(228,228,231,0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(cx, sealY, 84, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(228,228,231,0.4)';
-  for (let i = 0; i < 72; i += 1) {
-    const angle = (i / 72) * Math.PI * 2;
+  ctx.fillStyle = 'rgba(228,228,231,0.38)';
+  for (let i = 0; i < 56; i += 1) {
+    const angle = (i / 56) * Math.PI * 2;
     ctx.beginPath();
-    ctx.arc(cx + Math.cos(angle) * 104, sealY + Math.sin(angle) * 104, 1.15, 0, Math.PI * 2);
+    ctx.arc(sealX + Math.cos(angle) * 76, sealY + Math.sin(angle) * 76, 1, 0, Math.PI * 2);
     ctx.fill();
   }
-
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `600 18px ${SERIF}`;
-  tracked(ctx, 'EXFLOW', cx, sealY - 12, 4.4);
+  ctx.font = `600 16px ${SANS}`;
+  tracked(ctx, 'EXFLOW', sealX, sealY - 10, 3.4);
   ctx.fillStyle = '#A1A1AA';
-  ctx.font = '500 10px Inter, system-ui, sans-serif';
-  tracked(ctx, 'CERTIFIED', cx, sealY + 8, 5.4);
+  ctx.font = '500 8.5px Inter, system-ui, sans-serif';
+  tracked(ctx, 'CERTIFIED', sealX, sealY + 8, 4.4);
   ctx.fillStyle = '#71717A';
-  ctx.font = '400 8px Inter, system-ui, sans-serif';
-  tracked(ctx, 'VIBE CODING ARCHITECT', cx, sealY + 32, 1.6);
+  ctx.font = '400 7px Inter, system-ui, sans-serif';
+  tracked(ctx, 'VIBE CODING ARCHITECT', sealX, sealY + 28, 1.4);
 
-  const sigX = 1300;
-  ctx.fillStyle = '#E4E4E7';
-  ctx.font = `italic 400 58px ${SERIF}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('Exelyn', sigX, 906);
-
-  ctx.strokeStyle = 'rgba(228,228,231,0.7)';
-  ctx.lineWidth = 2.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(sigX - 132, 926);
-  ctx.bezierCurveTo(sigX - 78, 908, sigX - 24, 940, sigX + 32, 916);
-  ctx.bezierCurveTo(sigX + 74, 898, sigX + 104, 928, sigX + 132, 904);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(228,228,231,0.3)';
+  ctx.strokeStyle = 'rgba(228,228,231,0.32)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(sigX - 140, 962);
-  ctx.lineTo(sigX + 140, 962);
+  ctx.moveTo(sealX - 120, 976);
+  ctx.lineTo(sealX + 120, 976);
   ctx.stroke();
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 21px Inter, system-ui, sans-serif';
+  ctx.font = `600 20px ${SANS}`;
   ctx.textAlign = 'center';
-  ctx.fillText('Exelyn Research', sigX, 996);
+  ctx.fillText('Exelyn Research', sealX, 1008);
   ctx.fillStyle = '#71717A';
-  ctx.font = '400 14px Inter, system-ui, sans-serif';
-  ctx.fillText('Founder & Principal Architect', sigX, 1022);
+  ctx.font = '400 13px Inter, system-ui, sans-serif';
+  ctx.fillText('Founder & Principal Architect', sealX, 1032);
 
   ctx.fillStyle = '#3F3F46';
   ctx.font = '500 10px Inter, system-ui, sans-serif';

@@ -25,10 +25,10 @@ def font(path: Path, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(path), size)
 
 
-def tracked(d, text, cx, y, fnt, fill, spacing):
+def tracked(d, text, cx, y, fnt, fill, spacing, align="center"):
     widths = [d.textlength(char, font=fnt) for char in text]
     total = sum(widths) + spacing * (len(text) - 1)
-    x = cx - total / 2
+    x = cx if align == "left" else cx - total / 2
     for char, width in zip(text, widths):
         d.text((x, y), char, font=fnt, fill=fill, anchor="ls")
         x += width + spacing
@@ -147,14 +147,14 @@ def render(name: str, cert_id: str, issued: datetime, out: Path) -> Path:
     brand_mark(img, CX - 36, 100, 72)
 
     tracked(d, "EXELYN RESEARCH • OFFICIAL CERTIFICATION", CX, 218, font(BOLD, 13), "#A1A1AA", 5.8)
-    tracked(d, "CERTIFICATE OF COMPLETION", CX, 320, font(SERIF_BOLD, 62), "#FFFFFF", 3.2)
+    tracked(d, "CERTIFICATE OF COMPLETION", CX, 320, font(BOLD, 60), "#FFFFFF", 4)
     tracked(d, "CERTIFIED VIBE CODING & AI AGENT ARCHITECT", CX, 366, font(BOLD, 12), "#8A8A93", 4.6)
     tracked(d, "THIS IS TO CERTIFY THAT", CX, 448, font(BOLD, 11), "#71717A", 7)
 
-    size = 74
-    while d.textlength(name, font=font(SERIF_BOLD, size)) > 1040 and size > 40:
+    size = 66
+    while d.textlength(name, font=font(BOLD, size)) > 1040 and size > 40:
         size -= 3
-    d.text((CX, 548), name, font=font(SERIF_BOLD, size), fill="#FFFFFF", anchor="ms")
+    d.text((CX, 548), name, font=font(BOLD, size), fill="#FFFFFF", anchor="ms")
 
     d.polygon([(CX - 216, 602), (CX, 598.6), (CX + 216, 602), (CX, 605.4)], fill=(214, 214, 218))
 
@@ -165,35 +165,30 @@ def render(name: str, cert_id: str, issued: datetime, out: Path) -> Path:
             "using ExFlow Studio.",
         )
     ):
-        d.text((CX, 660 + index * 37), line, font=font(SERIF, 21), fill="#A1A1AA", anchor="ms")
+        d.text((CX, 660 + index * 37), line, font=font(REG, 21), fill="#A1A1AA", anchor="ms")
 
-    left_x = 300
-    tracked(d, "CREDENTIAL ID", left_x, 900, font(BOLD, 10), "#52525B", 4.8)
-    d.text((left_x, 936), cert_id, font=font(MONO, 20), fill="#E4E4E7", anchor="ms")
-    tracked(d, "DATE OF ISSUE", left_x, 980, font(BOLD, 10), "#52525B", 4.8)
-    d.text((left_x, 1008), issued.strftime("%d %B %Y"), font=font(REG, 18), fill="#A1A1AA", anchor="ms")
+    left_x = 150
+    tracked(d, "CREDENTIAL ID", left_x, 888, font(BOLD, 10), "#52525B", 4.8, "left")
+    d.text((left_x, 926), cert_id, font=font(MONO, 21), fill="#E4E4E7", anchor="ls")
+    tracked(d, "DATE OF ISSUE", left_x, 972, font(BOLD, 10), "#52525B", 4.8, "left")
+    d.text((left_x, 1006), issued.strftime("%d %B %Y"), font=font(REG, 18), fill="#A1A1AA", anchor="ls")
 
-    seal_y = 924
-    d.ellipse([CX - 112, seal_y - 112, CX + 112, seal_y + 112], outline=(206, 206, 210), width=3)
-    d.ellipse([CX - 96, seal_y - 96, CX + 96, seal_y + 96], outline=(170, 170, 176), width=2)
-    d.ellipse([CX - 84, seal_y - 84, CX + 84, seal_y + 84], outline=(58, 58, 62), width=1)
-    for i in range(72):
-        angle = i / 72 * math.pi * 2
-        px = CX + math.cos(angle) * 104
-        py = seal_y + math.sin(angle) * 104
-        d.ellipse([px - 1.15, py - 1.15, px + 1.15, py + 1.15], fill=(150, 150, 155))
-    tracked(d, "EXFLOW", CX, seal_y - 12, font(SERIF_BOLD, 18), "#FFFFFF", 4.4)
-    tracked(d, "CERTIFIED", CX, seal_y + 8, font(BOLD, 9), "#A1A1AA", 5.4)
-    tracked(d, "VIBE CODING ARCHITECT", CX, seal_y + 32, font(REG, 8), "#71717A", 1.6)
+    seal_x = 1180
+    seal_y = 876
+    d.ellipse([seal_x - 82, seal_y - 82, seal_x + 82, seal_y + 82], outline=(206, 206, 210), width=2)
+    d.ellipse([seal_x - 70, seal_y - 70, seal_x + 70, seal_y + 70], outline=(160, 160, 166), width=1)
+    for i in range(56):
+        angle = i / 56 * math.pi * 2
+        px = seal_x + math.cos(angle) * 76
+        py = seal_y + math.sin(angle) * 76
+        d.ellipse([px - 1, py - 1, px + 1, py + 1], fill=(150, 150, 155))
+    tracked(d, "EXFLOW", seal_x, seal_y - 10, font(BOLD, 15), "#FFFFFF", 3.4)
+    tracked(d, "CERTIFIED", seal_x, seal_y + 8, font(BOLD, 8), "#A1A1AA", 4.4)
+    tracked(d, "VIBE CODING ARCHITECT", seal_x, seal_y + 28, font(REG, 7), "#71717A", 1.4)
 
-    sig_x = 1300
-    italic_text(img, (sig_x, 880), "Exelyn", font(SERIF, 58), "#E4E4E7")
-    flourish = bezier(((sig_x - 132, 926), (sig_x - 78, 908), (sig_x - 24, 940), (sig_x + 32, 916)))
-    flourish += bezier(((sig_x + 32, 916), (sig_x + 74, 898), (sig_x + 104, 928), (sig_x + 132, 904)))
-    d.line(flourish, fill=(190, 190, 194), width=2, joint="curve")
-    d.line([sig_x - 140, 962, sig_x + 140, 962], fill=(72, 72, 76), width=1)
-    d.text((sig_x, 996), "Exelyn Research", font=font(BOLD, 21), fill="#FFFFFF", anchor="ms")
-    d.text((sig_x, 1022), "Founder & Principal Architect", font=font(REG, 14), fill="#71717A", anchor="ms")
+    d.line([seal_x - 120, 976, seal_x + 120, 976], fill=(72, 72, 76), width=1)
+    d.text((seal_x, 1008), "Exelyn Research", font=font(BOLD, 20), fill="#FFFFFF", anchor="ms")
+    d.text((seal_x, 1032), "Founder & Principal Architect", font=font(REG, 13), fill="#71717A", anchor="ms")
 
     tracked(d, "EXFLOW STUDIO · EXELYN RESEARCH", CX, 1078, font(BOLD, 9), "#3F3F46", 5.4)
 
