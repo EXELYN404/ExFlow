@@ -64,11 +64,11 @@ export const MODULES: Module[] = [
     track: 'Dasar Vibe Coding',
     title: 'Mengenal AI Agent & cara menguasainya',
     minutes: 11,
-    subtitle: 'Bedanya chatbot dan agent, cara agent bekerja, serta kapan memakai Kilo, OpenCode, atau Forge.',
+    subtitle: 'Bedanya chatbot dan agent, cara agent bekerja, serta kapan memakai Kilo, OpenCode, atau OpenHands.',
     concept: [
       'Chatbot biasa hanya menjawab teks. Kamu bertanya, ia membalas, lalu selesai: tidak ada yang berubah di perangkatmu. AI agent adalah pekerja digital otonom: ia punya "tangan" berupa tools untuk membuat folder, menulis banyak file sekaligus, membaca struktur proyek, dan memperbaiki error yang ia temukan sendiri.',
       'Karena punya tangan, agent bekerja dalam putaran: baca perintah, rencanakan struktur, eksekusi file, lalu cek hasil dan perbaiki error. Satu instruksi bisa berubah menjadi sepuluh file nyata di folder proyekmu tanpa kamu menyalin tempel satu per satu.',
-      'Tiga agent di ExFlow punya karakter berbeda. Kilo Code paling pas untuk memulai: membuat desain UI dan prototype cepat dalam satu-dua file. OpenCode kuat merapikan: memecah komponen, menyusun folder, dan mengedit banyak file secara terstruktur. Forge adalah eksekutor penuh: membangun fitur kompleks dan memperbaiki error berantai sampai aplikasi jalan lagi.',
+      'Tiga agent di ExFlow punya karakter berbeda. Kilo Code paling pas untuk memulai: membuat desain UI dan prototype cepat dalam satu-dua file. OpenCode kuat merapikan: memecah komponen, menyusun folder, dan mengedit banyak file secara terstruktur. OpenHands adalah eksekutor penuh: membangun fitur kompleks dan memperbaiki error berantai sampai aplikasi jalan lagi.',
       'Kunci mengendalikan agent adalah instruksi bertahap. Beri satu tujuan per putaran, sebutkan file atau folder yang boleh disentuh, dan minta agent berhenti setelah selesai. Agent yang diberi lima tugas sekaligus cenderung menulis ulang file yang sudah benar.',
     ],
     diagram: {
@@ -87,7 +87,7 @@ export const MODULES: Module[] = [
       'Tugas: buat halaman katalog di proyek ini.\nSentuh hanya: index.html, styles/app.css, scripts/app.js.\nIsi: grid 6 produk, filter kategori, tombol pesan WhatsApp.\nJangan: menambah framework, menghapus file lain, atau mengubah README.\nSetelah selesai: laporkan file yang berubah dan cara membuka preview.',
     takeaways: [
       'Chatbot menjawab; agent mengeksekusi file nyata lewat tools.',
-      'Kilo untuk desain awal, OpenCode untuk merapikan struktur, Forge untuk fitur kompleks dan self-healing.',
+      'Kilo untuk desain awal, OpenCode untuk merapikan struktur, OpenHands untuk fitur kompleks dan self-healing.',
       'Satu tujuan per putaran, sebutkan file yang boleh disentuh.',
       'Minta agent berhenti dan melapor setelah selesai, lalu nilai hasilnya di Live Preview.',
     ],

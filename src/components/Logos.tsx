@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import kiloCode from '../assets/logos/kilo-code.svg';
 import opencodeLogo from '../assets/logos/opencode.svg';
+import openHandsLogo from '../assets/logos/openhands.svg';
 import googleLogo from '../assets/logos/google.svg';
 import githubLogo from '../assets/logos/github.svg';
 import type { AgentMeta } from '../data/agents';
@@ -26,15 +27,16 @@ export function BrandMark({ size = 30 }: { size?: number }) {
 const LOGO_SRC = {
   kilo: kiloCode,
   opencode: opencodeLogo,
+  openhands: openHandsLogo,
 } as const;
 
 const LOGO_NAME = {
   kilo: 'Kilo',
   opencode: 'OpenCode',
-  forge: 'Forge',
+  openhands: 'OpenHands',
 } as const;
 
-function ForgeMark({ size = 26 }: { size?: number }) {
+function FallbackMark({ size = 26 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
       <path
@@ -55,8 +57,6 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
   const [broken, setBroken] = useState(false);
   const dark = agent.logo !== 'kilo';
   const ratio = agent.logo === 'opencode' ? 0.74 : 0.58;
-  const inline = agent.logo === 'forge' || broken;
-  const src = LOGO_SRC[agent.logo as keyof typeof LOGO_SRC];
   return (
     <span
       className={`grid shrink-0 place-items-center rounded-[10px] ${
@@ -64,11 +64,11 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
       }`}
       style={{ width: size, height: size }}
     >
-      {inline ? (
-        <ForgeMark size={size * 0.62} />
+      {broken ? (
+        <FallbackMark size={size * 0.62} />
       ) : (
         <img
-          src={src}
+          src={LOGO_SRC[agent.logo]}
           alt={LOGO_NAME[agent.logo]}
           onError={() => setBroken(true)}
           style={{ width: size * ratio }}
@@ -80,6 +80,7 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
 }
 
 export function AgentWordmark({ agent }: { agent: AgentMeta }) {
+  const [broken, setBroken] = useState(false);
   const dark = agent.logo !== 'kilo';
   return (
     <span
@@ -87,15 +88,13 @@ export function AgentWordmark({ agent }: { agent: AgentMeta }) {
         dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'border border-hairline bg-white'
       }`}
     >
-      {agent.logo === 'forge' ? (
-        <>
-          <ForgeMark size={11} />
-          <span className="ml-1 text-[9.5px] font-semibold tracking-tight text-white">Forge</span>
-        </>
+      {broken ? (
+        <span className="text-[9.5px] font-semibold tracking-tight text-white">{agent.name}</span>
       ) : (
         <img
           src={LOGO_SRC[agent.logo]}
           alt={LOGO_NAME[agent.logo]}
+          onError={() => setBroken(true)}
           className="max-h-[14px] max-w-[64px] object-contain"
         />
       )}

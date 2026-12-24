@@ -533,7 +533,7 @@ fn h_progress_save(req: Request) -> Response {
 // ----------------------------------------------------------------- agent ---
 fn agent_label(a: str) -> str {
     if a == "opencode" { return "OpenCode" }
-    if a == "forge" { return "Forge" }
+    if a == "openhands" { return "OpenHands" }
     return "Kilo"
 }
 
@@ -1630,7 +1630,7 @@ fn detect_provider(key: str) -> str {
 
 fn valid_agent_id(a: str) -> bool {
     let id = a.trim()
-    return id == "kilo" || id == "opencode" || id == "forge"
+    return id == "kilo" || id == "opencode" || id == "openhands"
 }
 
 fn agent_conf(conf: Json, agent: str) -> Json {
@@ -1650,7 +1650,7 @@ fn agent_conf(conf: Json, agent: str) -> Json {
 fn agents_list() -> Json {
     let c = load_conf()
     let list = json.list()
-    for id in ["kilo", "opencode", "forge"] {
+    for id in ["kilo", "opencode", "openhands"] {
         let conf = agent_conf(c, id)
         let own = jstr(c, "agent_" + id + "_api_key").trim()
         let key = jstr(conf, "api_key").trim()

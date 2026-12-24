@@ -5,7 +5,7 @@ export type AgentMeta = {
   name: string;
   strength: string;
   tagline: string;
-  logo: 'kilo' | 'opencode' | 'forge';
+  logo: 'kilo' | 'opencode' | 'openhands';
 };
 
 export const AGENTS: AgentMeta[] = [
@@ -24,11 +24,11 @@ export const AGENTS: AgentMeta[] = [
     logo: 'opencode',
   },
   {
-    id: 'forge',
-    name: 'Forge',
+    id: 'openhands',
+    name: 'OpenHands',
     strength: 'Fitur penuh',
     tagline: 'Mengerjakan alur lengkap dan memperbaiki error.',
-    logo: 'forge',
+    logo: 'openhands',
   },
 ];
 

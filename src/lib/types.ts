@@ -59,7 +59,7 @@ export type Settings = {
 
 export type ModelEntry = { id: string };
 
-export type AgentId = 'kilo' | 'opencode' | 'forge';
+export type AgentId = 'kilo' | 'opencode' | 'openhands';
 export type AgentMode = 'exelyn' | AgentId;
 
 export type ToolEvent = {

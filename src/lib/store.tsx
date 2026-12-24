@@ -111,7 +111,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [agent, setAgentState] = useState<AgentId>('kilo');
   const [mode, setModeState] = useState<AgentMode>(() => {
     const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem(MODE_KEY);
-    return saved === 'exelyn' || saved === 'kilo' || saved === 'opencode' || saved === 'forge' ? saved : 'exelyn';
+    return saved === 'exelyn' || saved === 'kilo' || saved === 'opencode' || saved === 'openhands' ? saved : 'exelyn';
   });
   const [session, setSession] = useState<Session | null>(null);
   const [agents, setAgents] = useState<AgentConnection[]>([]);
@@ -189,7 +189,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.get<Settings>('/settings');
       setSettings(res);
-      if (res.agent === 'kilo' || res.agent === 'opencode' || res.agent === 'forge') {
+      if (res.agent === 'kilo' || res.agent === 'opencode' || res.agent === 'openhands') {
         setAgentState(res.agent);
       }
     } catch (err) {

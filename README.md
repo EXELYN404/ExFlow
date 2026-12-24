@@ -27,7 +27,7 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
 - **Proyek** — buat folder baru (index.html, styles/app.css, scripts/app.js,
   assets/, README, .gitignore), lihat struktur file, baca isi file, ekspor ZIP,
   tandai selesai, hapus dari disk.
-- **Agent** — tiga persona (Kilo, OpenCode, Forge) punya tombol **Masuk** sendiri:
+- **Agent** — tiga persona (Kilo, OpenCode, OpenHands) punya tombol **Masuk** sendiri:
   kunci diuji ke provider lebih dulu, disimpan per agen, dan hanya dipakai agen itu.
   Tanpa kunci, agen memakai akun OpenRouter yang login atau rute gratis. Agen memakai provider
   OpenAI-compatible yang kamu isi sendiri. Agen membalas dengan blok
