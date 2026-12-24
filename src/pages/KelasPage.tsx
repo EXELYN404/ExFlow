@@ -18,7 +18,7 @@ import { Segmented } from '../components/Ui';
 
 function ProgressCard({ done, percent }: { done: number; percent: number }) {
   return (
-    <section className="rounded-[20px] border border-hairline bg-surface p-4 shadow-card">
+    <section className="rounded-[20px] bg-surface p-4 shadow-card">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-[10.5px] font-medium uppercase tracking-[0.16em] text-silver">
@@ -28,7 +28,7 @@ function ProgressCard({ done, percent }: { done: number; percent: number }) {
             {done} <span className="text-[12.5px] font-normal text-muted">dari {MODULES.length} modul</span>
           </p>
         </div>
-        <span className="rounded-full border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink">
+        <span className="rounded-full bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink">
           {percent}%
         </span>
       </div>
@@ -61,7 +61,7 @@ function ModuleRow({
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-start gap-3 rounded-[18px] border border-hairline bg-surface p-3.5 text-left shadow-card transition active:scale-[.995] hover:border-white/15"
+      className="flex w-full items-start gap-3 rounded-[18px] bg-surface p-3.5 text-left shadow-card transition hover:bg-white/[0.04] active:scale-[.995]"
     >
       <span
         className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${
@@ -108,7 +108,7 @@ function QuizCard({
         const answered = chosen !== undefined;
         const isRight = chosen === quiz.answer;
         return (
-          <div key={quiz.question} className="rounded-[16px] border border-hairline bg-surface p-3.5">
+          <div key={quiz.question} className="rounded-[16px] bg-surface shadow-card p-3.5">
             <p className="text-[12px] font-medium leading-relaxed text-ink">
               {questionIndex + 1}. {quiz.question}
             </p>
@@ -122,14 +122,14 @@ function QuizCard({
                     key={option}
                     type="button"
                     onClick={() => choose(questionIndex, optionIndex)}
-                    className={`flex w-full items-start gap-2 rounded-[12px] border px-2.5 py-2 text-left text-[11.5px] leading-relaxed transition ${
+                    className={`flex w-full items-start gap-2 rounded-[12px] px-2.5 py-2 text-left text-[11.5px] leading-relaxed transition ${
                       showRight
-                        ? 'border-success/40 bg-success/10 text-ink'
+                        ? 'bg-success/12 text-ink'
                         : showWrong
-                          ? 'border-danger/40 bg-danger/10 text-ink'
+                          ? 'bg-danger/12 text-ink'
                           : selected
-                            ? 'border-white/25 bg-elevated text-ink'
-                            : 'border-hairline bg-elevated/60 text-muted hover:border-white/20'
+                            ? 'bg-white/[0.10] text-ink'
+                            : 'bg-elevated text-muted hover:bg-white/[0.08] hover:text-ink'
                     }`}
                   >
                     <span className="mt-[1px] shrink-0">
@@ -181,7 +181,7 @@ function ModuleReader({
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-1.5 text-[11px] font-medium text-muted transition active:scale-95 hover:text-ink"
+          className="flex items-center gap-1.5 rounded-full bg-elevated px-2.5 py-1.5 text-[11px] font-medium text-muted transition active:scale-95 hover:text-ink"
         >
           <ArrowLeft size={12} /> Kurikulum
         </button>
@@ -204,7 +204,7 @@ function ModuleReader({
         </p>
       </header>
 
-      <section className="space-y-2.5 rounded-[18px] border border-hairline bg-surface p-4 shadow-card">
+      <section className="space-y-2.5 rounded-[18px] bg-surface p-4 shadow-card">
         <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-silver">
           <BookOpen size={11} /> Konsep
         </p>
@@ -240,7 +240,7 @@ function ModuleReader({
         </div>
       </section>
 
-      <section className="rounded-[18px] border border-hairline bg-surface p-4">
+      <section className="rounded-[18px] bg-surface shadow-card p-4">
         <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-silver">
           <Lightbulb size={11} /> Poin kunci
         </p>
@@ -261,7 +261,7 @@ function ModuleReader({
         <QuizCard key={module.id} module={module} onAllCorrect={setCorrect} />
       </section>
 
-      <div className="sticky bottom-2 z-10 space-y-1.5 rounded-[16px] border border-hairline bg-surface/95 p-2 shadow-pill backdrop-blur-xl">
+      <div className="sticky bottom-2 z-10 space-y-1.5 rounded-[16px] bg-elevated p-2 shadow-pill">
         <button
           type="button"
           disabled={!correct || saving}
@@ -300,7 +300,7 @@ function PromptCollection({ notify }: { notify: (message: string) => void }) {
       {PROMPT_TEMPLATES.map((template) => (
         <article
           key={template.id}
-          className="space-y-2.5 rounded-[18px] border border-hairline bg-surface p-3.5 shadow-card"
+          className="space-y-2.5 rounded-[18px] bg-surface p-3.5 shadow-card"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -317,7 +317,7 @@ function PromptCollection({ notify }: { notify: (message: string) => void }) {
             {template.tags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-full border border-hairline bg-elevated px-2 py-0.5 text-[9.5px] font-medium text-muted"
+                className="rounded-full bg-elevated px-2 py-0.5 text-[9.5px] font-medium text-muted"
               >
                 {tag}
               </span>
@@ -368,7 +368,7 @@ export function KelasPage() {
         <>
           <header className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="grid h-7 w-7 place-items-center rounded-[9px] border border-hairline bg-surface text-ink">
+              <span className="grid h-7 w-7 place-items-center rounded-[9px] bg-surface shadow-card text-ink">
                 <GraduationCap size={15} strokeWidth={2} />
               </span>
               <span className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-silver">

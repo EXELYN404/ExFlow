@@ -99,7 +99,7 @@ function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
   return (
     <div className="flex items-start gap-2">
       <Avatar mode={mode} size={26} />
-      <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] border border-hairline bg-surface px-3 py-2 shadow-card">
+      <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] bg-surface px-3 py-2 shadow-card">
         <RichText text={prose(message.text)} />
         {message.tools && <ToolList tools={message.tools} />}
         {message.sources && message.sources.length > 0 && (
@@ -186,7 +186,7 @@ export function AgentPage() {
         <button
           type="button"
           onClick={() => setModeOpen(true)}
-          className="flex min-w-0 items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-1 pr-2 transition active:scale-[.98]"
+          className="flex min-w-0 items-center gap-1.5 rounded-full bg-elevated py-1 pl-1 pr-2 transition active:scale-[.98]"
         >
           <Avatar mode={mode} size={22} />
           <span className="truncate text-[11.5px] font-semibold tracking-[-0.01em] text-ink">
@@ -198,7 +198,7 @@ export function AgentPage() {
         <button
           type="button"
           onClick={() => setProjectOpen(true)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-hairline bg-surface px-2 py-1.5 transition active:scale-[.98]"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full bg-elevated px-2 py-1.5 transition active:scale-[.98]"
         >
           <span className="grid h-4 w-4 shrink-0 place-items-center rounded-[5px] bg-ink text-[8px] font-semibold text-canvas">
             {selected ? selected.name.slice(0, 1).toUpperCase() : '+'}
@@ -212,7 +212,7 @@ export function AgentPage() {
         <button
           type="button"
           onClick={() => (mode === 'exelyn' ? setSettingsOpen(true) : setAuthAgent(mode))}
-          className="flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-surface py-1.5 pl-2 pr-1.5 transition active:scale-[.98]"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-elevated py-1.5 pl-2 pr-1.5 transition active:scale-[.98]"
         >
           {current?.own_key || accountKey || (mode === 'exelyn' && session?.nvidia) ? (
             <KeyRound size={11} className="text-silver" />
@@ -235,7 +235,7 @@ export function AgentPage() {
       />
 
       {view === 'chat' ? (
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-hairline bg-surface shadow-card">
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-surface shadow-card">
           <div ref={scroller} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-elevated/60 p-3">
             {messages.length === 0 && (
               <div className="grid h-full place-items-center px-4 text-center">
@@ -264,7 +264,7 @@ export function AgentPage() {
             {run && (
               <div className="flex items-start gap-2">
                 <Avatar mode={mode} size={26} />
-                <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] border border-hairline bg-surface px-3 py-2 shadow-card">
+                <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] bg-surface px-3 py-2 shadow-card">
                   <p className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
                     <Loader2 size={11} className="animate-spin" /> {run.status || 'Bekerja…'}
                   </p>
@@ -282,13 +282,13 @@ export function AgentPage() {
                   type="button"
                   onClick={() => void runPrompt(suggestion)}
                   disabled={running || (mode !== 'exelyn' && !selected)}
-                  className="shrink-0 rounded-full border border-hairline bg-surface px-2.5 py-1 text-[10.5px] font-medium text-muted transition active:scale-95 disabled:opacity-50"
+                  className="shrink-0 rounded-full bg-elevated px-2.5 py-1 text-[10.5px] font-medium text-muted transition active:scale-95 disabled:opacity-50"
                 >
                   {suggestion}
                 </button>
               ))}
             </div>
-            <div className="flex items-end gap-2 rounded-[14px] border border-hairline bg-elevated p-1.5">
+            <div className="flex items-end gap-2 rounded-[14px] bg-elevated p-1.5">
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -348,7 +348,7 @@ export function AgentPage() {
           </div>
         </section>
       ) : (
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-hairline bg-surface shadow-card">
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-surface shadow-card">
           <div className="flex shrink-0 items-center justify-between border-b border-hairline px-3 py-2">
             <span className="truncate font-mono text-[10px] text-muted">
               {selected ? `${selected.id}/index.html` : 'index.html'}
@@ -396,7 +396,7 @@ export function AgentPage() {
                 title="Live preview"
                 src={previewSrc(selected.id)}
                 sandbox="allow-scripts allow-forms allow-popups allow-same-origin"
-                className={`h-full min-h-[320px] w-full rounded-[12px] border border-hairline bg-white transition-all ${
+                className={`h-full min-h-[320px] w-full rounded-[12px] bg-white transition-all ${
                   device === 'phone' ? 'max-w-[300px]' : ''
                 }`}
               />
@@ -442,7 +442,7 @@ export function AgentPage() {
               setMode('exelyn');
               setModeOpen(false);
             }}
-            className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[14px] border border-hairline px-3 py-2.5 text-left transition ${
+            className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[14px]  px-3 py-2.5 text-left transition ${
               mode === 'exelyn' ? 'bg-white/[0.07]' : 'bg-surface'
             }`}
           >
@@ -465,7 +465,7 @@ export function AgentPage() {
             return (
               <div
                 key={item.id}
-                className={`relative flex items-center gap-2 overflow-hidden rounded-[14px] border border-hairline px-3 py-2.5 ${
+                className={`relative flex items-center gap-2 overflow-hidden rounded-[14px]  px-3 py-2.5 ${
                   mode === item.id ? 'bg-white/[0.07]' : 'bg-surface'
                 }`}
               >
@@ -498,7 +498,7 @@ export function AgentPage() {
                     setModeOpen(false);
                     setAuthAgent(item.id);
                   }}
-                  className="shrink-0 rounded-full border border-hairline bg-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition active:scale-95"
+                  className="shrink-0 rounded-full bg-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition active:scale-95"
                 >
                   {own ? 'Kelola' : 'Masuk'}
                 </button>
@@ -524,7 +524,7 @@ export function AgentPage() {
                 setProjectOpen(false);
                 notify(`Bekerja pada ${project.name}`);
               }}
-              className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[14px] border border-hairline px-3 py-2.5 text-left transition ${
+              className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[14px]  px-3 py-2.5 text-left transition ${
                 project.id === selected?.id ? 'bg-white/[0.07]' : 'bg-surface'
               }`}
             >

@@ -68,8 +68,8 @@
   }
 
   :focus-visible {
-    outline: 1.5px solid rgba(255, 255, 255, 0.45);
-    outline-offset: 2px;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
   }
 }
 

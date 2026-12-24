@@ -43,10 +43,11 @@ function ProjectCard({
     <button
       type="button"
       onClick={onSelect}
-      className={`w-full rounded-[16px] border bg-surface p-3.5 text-left transition active:scale-[.995] ${
-        selected ? 'border-ink shadow-card' : 'border-hairline hover:border-ink/25'
+      className={`relative w-full overflow-hidden rounded-[16px] p-3.5 text-left shadow-card transition active:scale-[.995] ${
+        selected ? 'bg-white/[0.07]' : 'bg-surface hover:bg-white/[0.04]'
       }`}
     >
+      {selected && <span className="absolute inset-y-3 left-0 w-[2.5px] rounded-full bg-ink" />}
       <div className="flex items-center gap-3">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-ink text-[12px] font-semibold text-canvas">
           {initials(project.name)}
@@ -60,10 +61,10 @@ function ProjectCard({
         </div>
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-[52px]">
-        <span className="rounded-full border border-hairline px-2 py-0.5 text-[10px] font-medium text-muted">
+        <span className="rounded-full  px-2 py-0.5 text-[10px] font-medium text-muted">
           {project.files} file
         </span>
-        <span className="rounded-full border border-hairline px-2 py-0.5 text-[10px] text-muted">
+        <span className="rounded-full  px-2 py-0.5 text-[10px] text-muted">
           {project.runs} run
         </span>
         {project.status === 'done' && (
@@ -182,7 +183,7 @@ export function ProjekPage() {
           { label: 'File', value: String(totals.files) },
           { label: 'Run agen', value: String(totals.runs) },
         ].map((stat) => (
-          <div key={stat.label} className="rounded-[12px] border border-hairline bg-surface px-2.5 py-2">
+          <div key={stat.label} className="rounded-[12px] bg-surface shadow-card px-2.5 py-2">
             <p className="text-[9.5px] font-medium uppercase tracking-[0.1em] text-silver">{stat.label}</p>
             <p className="mt-0.5 text-[14px] font-semibold text-ink">{stat.value}</p>
           </div>
@@ -216,11 +217,11 @@ export function ProjekPage() {
       )}
 
       {loading ? (
-        <div className="grid place-items-center rounded-[16px] border border-hairline bg-surface py-10">
+        <div className="grid place-items-center rounded-[16px] bg-surface shadow-card py-10">
           <Loader2 size={16} className="animate-spin text-silver" />
         </div>
       ) : list.length === 0 ? (
-        <div className="rounded-[16px] border border-dashed border-hairline bg-surface px-4 py-8 text-center">
+        <div className="rounded-[16px] border border-dashed border-white/[0.09] bg-surface/50 px-4 py-8 text-center">
           <FolderKanban size={20} className="mx-auto text-silver" />
           <p className="mt-2 text-[12.5px] font-medium text-ink">
             {filter === 'active' ? 'Belum ada proyek aktif' : 'Belum ada proyek selesai'}
@@ -250,7 +251,7 @@ export function ProjekPage() {
       )}
 
       {selected && (
-        <section className="space-y-2.5 rounded-[16px] border border-hairline bg-surface p-3 shadow-card">
+        <section className="space-y-2.5 rounded-[16px] bg-surface p-3 shadow-card">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="truncate text-[13px] font-semibold text-ink">{selected.name}</p>
@@ -265,7 +266,7 @@ export function ProjekPage() {
                   setBusy(null);
                 }}
                 disabled={busy !== null}
-                className="grid h-8 w-8 place-items-center rounded-full border border-hairline text-muted transition active:scale-95 disabled:opacity-50"
+                className="grid h-8 w-8 place-items-center rounded-full  text-muted transition active:scale-95 disabled:opacity-50"
                 aria-label="Ekspor zip"
               >
                 {busy === 'export' ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
@@ -273,7 +274,7 @@ export function ProjekPage() {
               <button
                 type="button"
                 onClick={() => void updateStatus(selected.id, selected.status === 'done' ? 'active' : 'done')}
-                className="grid h-8 w-8 place-items-center rounded-full border border-hairline text-muted transition active:scale-95"
+                className="grid h-8 w-8 place-items-center rounded-full  text-muted transition active:scale-95"
                 aria-label={selected.status === 'done' ? 'Buka kembali' : 'Tandai selesai'}
               >
                 {selected.status === 'done' ? <RotateCcw size={13} /> : <CheckCircle2 size={13} />}
@@ -282,7 +283,7 @@ export function ProjekPage() {
                 type="button"
                 onClick={remove}
                 disabled={busy !== null}
-                className="grid h-8 w-8 place-items-center rounded-full border border-hairline text-danger transition active:scale-95 disabled:opacity-50"
+                className="grid h-8 w-8 place-items-center rounded-full  text-danger transition active:scale-95 disabled:opacity-50"
                 aria-label="Hapus proyek"
               >
                 {busy === 'delete' ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
@@ -307,11 +308,11 @@ export function ProjekPage() {
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-[12px] border border-hairline">
+          <div className="overflow-hidden rounded-[12px] ">
             <FileTree root={tree} selected={file?.path ?? null} onSelect={openFile} />
           </div>
 
-          <div className="rounded-[12px] border border-hairline bg-elevated/60 p-2">
+          <div className="rounded-[12px] bg-elevated/60 p-2">
             {fileLoading ? (
               <div className="grid h-[120px] place-items-center">
                 <Loader2 size={15} className="animate-spin text-silver" />
@@ -341,7 +342,7 @@ export function ProjekPage() {
             href={`/preview/${selected.id}/index.html`}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center justify-center gap-1.5 rounded-full border border-hairline px-3 py-2 text-[11.5px] font-medium text-ink transition active:scale-[.99]"
+            className="flex items-center justify-center gap-1.5 rounded-full  px-3 py-2 text-[11.5px] font-medium text-ink transition active:scale-[.99]"
           >
             <ArrowUpRight size={12} /> Buka preview
           </a>

@@ -94,7 +94,7 @@ function Shell() {
           <button
             type="button"
             onClick={() => setAbout(true)}
-            className="grid h-8 w-8 place-items-center rounded-full border border-hairline bg-surface text-muted transition active:scale-95"
+            className="grid h-8 w-8 place-items-center rounded-full bg-elevated text-muted transition active:scale-95"
             aria-label="Tentang ExFlow"
           >
             <Info size={14} />
@@ -145,21 +145,21 @@ function Shell() {
         subtitle="Satu sumber UI, engine native Lyn, host Rust."
       >
         <div className="space-y-2">
-          <div className="rounded-[16px] border border-hairline bg-surface p-3">
+          <div className="rounded-[16px] bg-surface shadow-card p-3">
             <p className="text-[11px] font-semibold text-ink">UI</p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
               Vite + React + Tailwind, dirender di dalam Android WebView (Tauri v2). Tidak ada UI native
               terpisah, satu sumber tampilan untuk HP dan layar lebar.
             </p>
           </div>
-          <div className="rounded-[16px] border border-hairline bg-surface p-3">
+          <div className="rounded-[16px] bg-surface shadow-card p-3">
             <p className="text-[11px] font-semibold text-ink">Engine</p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
               Lyn 1.3 dikompilasi menjadi binary native. Menangani folder proyek nyata, struktur file,
               penyimpanan kunci provider, dan eksekusi alat agen.
             </p>
           </div>
-          <div className="rounded-[16px] border border-hairline bg-surface p-3">
+          <div className="rounded-[16px] bg-surface shadow-card p-3">
             <p className="text-[11px] font-semibold text-ink">Jembatan</p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
               Rust menjalankan Lyn sebagai sidecar dan meneruskan panggilan UI lewat localhost HTTP

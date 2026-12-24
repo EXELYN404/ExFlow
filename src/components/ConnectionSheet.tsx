@@ -69,7 +69,7 @@ export function ConnectionSheet({
         )}
 
         {session?.nvidia && (
-          <div className="flex items-center gap-2 rounded-[14px] border border-hairline bg-surface px-3 py-2">
+          <div className="flex items-center gap-2 rounded-[14px] bg-surface shadow-card px-3 py-2">
             <Check size={12} className="shrink-0 text-success" />
             <p className="min-w-0 flex-1 text-[10.5px] leading-relaxed text-muted">
               <span className="font-semibold text-ink">Exelyn Research aktif dengan NVIDIA</span>
@@ -79,7 +79,7 @@ export function ConnectionSheet({
         )}
 
         {connected && (
-          <div className="rounded-[16px] border border-hairline bg-elevated p-3">
+          <div className="rounded-[16px] bg-elevated p-3">
             <div className="flex items-center gap-2.5">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-[12px] font-semibold text-canvas">
                 {(name || 'A').slice(0, 1).toUpperCase()}
@@ -103,7 +103,7 @@ export function ConnectionSheet({
             <button
               type="button"
               onClick={() => void signOut()}
-              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-2 text-[11.5px] font-medium text-ink transition active:scale-[.99]"
+              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full bg-elevated px-3 py-2 text-[11.5px] font-medium text-ink transition active:scale-[.99]"
             >
               <LogOut size={12} /> Keluar
             </button>
@@ -117,7 +117,7 @@ export function ConnectionSheet({
             type="button"
             onClick={() => void signIn('openrouter')}
             disabled={busy || loginPending !== null}
-            className="flex w-full items-center gap-2.5 rounded-[14px] border border-hairline bg-surface px-3 py-2.5 text-left transition active:scale-[.99] disabled:opacity-60"
+            className="flex w-full items-center gap-2.5 rounded-[14px] bg-surface shadow-card px-3 py-2.5 text-left transition active:scale-[.99] disabled:opacity-60"
           >
             <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] bg-elevated text-[8px] font-bold tracking-tight text-ink ring-1 ring-hairline">
               OR
@@ -137,7 +137,7 @@ export function ConnectionSheet({
           )}
         </div>
 
-        <div className="rounded-[14px] border border-hairline bg-surface">
+        <div className="rounded-[14px] bg-surface shadow-card">
           <button
             type="button"
             onClick={() => setShowKey((value) => !value)}
@@ -161,7 +161,7 @@ export function ConnectionSheet({
                 placeholder="Tempel API key"
                 autoComplete="off"
                 spellCheck={false}
-                className="w-full rounded-[12px] border border-hairline bg-elevated px-3 py-2 font-mono text-[11.5px] text-ink outline-none placeholder:text-silver focus:border-ink/30"
+                className="w-full rounded-[12px] bg-elevated px-3 py-2 font-mono text-[11.5px] text-ink outline-none placeholder:text-silver transition focus:bg-white/[0.09]"
               />
               <p className="text-[9.5px] leading-relaxed text-silver">
                 Jenis kunci dikenali otomatis: sk-or-… (OpenRouter), AIza… (Gemini), nvapi-… (NVIDIA).

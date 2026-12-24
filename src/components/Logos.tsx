@@ -60,7 +60,7 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
   return (
     <span
       className={`grid shrink-0 place-items-center rounded-[10px] ${
-        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'border border-hairline bg-white'
+        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'bg-white'
       }`}
       style={{ width: size, height: size }}
     >
@@ -85,7 +85,7 @@ export function AgentWordmark({ agent }: { agent: AgentMeta }) {
   return (
     <span
       className={`flex items-center justify-center rounded-[7px] px-1.5 py-1 ${
-        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'border border-hairline bg-white'
+        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'bg-white'
       }`}
     >
       {broken ? (

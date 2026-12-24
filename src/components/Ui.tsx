@@ -130,7 +130,7 @@ export function Field({
 }
 
 export const inputClass =
-  'w-full rounded-[14px] border border-hairline bg-elevated px-3.5 py-3 text-[14px] text-ink placeholder:text-silver outline-none transition focus:border-ink/30 focus:bg-surface';
+  'w-full rounded-[14px] bg-elevated px-3.5 py-3 text-[14px] text-ink placeholder:text-silver outline-none transition focus:bg-white/[0.09]';
 
 export function Chip({
   children,
@@ -145,10 +145,8 @@ export function Chip({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-3 py-1.5 text-[12px] font-medium transition ${
-        active
-          ? 'border-ink bg-ink text-canvas'
-          : 'border-hairline bg-surface text-muted hover:border-ink/20 hover:text-ink'
+      className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition ${
+        active ? 'bg-ink text-canvas' : 'bg-elevated text-muted hover:bg-white/[0.1] hover:text-ink'
       }`}
     >
       {children}

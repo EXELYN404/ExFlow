@@ -7,9 +7,9 @@ export default {
       colors: {
         ink: '#FFFFFF',
         canvas: '#000000',
-        surface: '#111113',
-        elevated: '#19191C',
-        hairline: '#27272A',
+        surface: '#131316',
+        elevated: '#1D1D22',
+        hairline: '#26262C',
         muted: '#A1A1AA',
         silver: '#6E6E78',
         accent: '#FFFFFF',
@@ -22,7 +22,8 @@ export default {
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
-        card: 'inset 0 1px 0 rgba(255,255,255,.04), 0 18px 40px -28px rgba(0,0,0,.9)',
+        card: 'inset 0 1px 0 rgba(255,255,255,.035), 0 16px 36px -30px rgba(0,0,0,.85)',
+        tile: 'inset 0 1px 0 rgba(255,255,255,.03)',
         lift: '0 24px 64px -24px rgba(0,0,0,.9)',
         pill: '0 18px 48px -20px rgba(0,0,0,.95)',
       },

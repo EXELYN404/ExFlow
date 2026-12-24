@@ -91,7 +91,7 @@ export function CopyButton({
         onCopied?.();
         window.setTimeout(() => setDone(false), 1600);
       }}
-      className={`flex items-center gap-1 rounded-full border border-hairline bg-elevated px-2 py-1 text-[10px] font-medium text-muted transition active:scale-95 ${
+      className={`flex items-center gap-1 rounded-full bg-elevated px-2 py-1 text-[10px] font-medium text-muted transition active:scale-95 ${
         done ? 'text-success' : 'hover:text-ink'
       } ${className}`}
     >
@@ -132,7 +132,7 @@ export function PromptBlock({
 }) {
   const lines = code.trimEnd().split('\n');
   return (
-    <div className="code-surface overflow-hidden rounded-[12px] border border-hairline">
+    <div className="code-surface overflow-hidden rounded-[12px] ">
       <div className="flex items-center justify-between gap-2 border-b border-hairline px-2.5 py-1.5">
         <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.08em] text-silver">{label}</span>
         {copyable && <CopyButton value={code} onCopied={onCopied} />}
@@ -189,7 +189,7 @@ export function CodeBlock({
 }) {
   const html = useMemo(() => highlight(code.trimEnd(), language), [code, language]);
   return (
-    <div className="code-surface overflow-hidden rounded-[12px] border border-hairline">
+    <div className="code-surface overflow-hidden rounded-[12px] ">
       {(label || copyable) && (
         <div className="flex items-center justify-between gap-2 border-b border-hairline px-2.5 py-1.5">
           <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.08em] text-silver">
