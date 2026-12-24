@@ -2,6 +2,7 @@
 // Compiled with Lyn 1.3.0 into a native sidecar the Tauri host runs locally.
 import std.io
 import std.fs
+import std.db
 import std.json
 import std.crypto
 import std.http
@@ -2757,6 +2758,541 @@ fn h_providers(req: Request) -> Response {
     return ok_json(json.encode(list))
 }
 
+// ------------------------------------------------------------- rooms (v1) ---
+fn rooms_db() -> Result<Db> {
+    return db.open(CONF_DIR + "/rooms.db")
+}
+
+fn invite_code() -> str {
+    let raw = crypto.random_hex(4)
+    return raw.slice(0, 6)
+}
+
+fn room_member_add(d: Db, room_id: str, user: str, name: str, role: str) -> str {
+    let doc = json.object()
+    json.set_str(doc, "room_id", room_id)
+    json.set_str(doc, "user_id", user)
+    json.set_str(doc, "name", if name.len() > 0 { name } else { user })
+    json.set_str(doc, "role", role)
+    json.set_str(doc, "preferred_model", "free-auto")
+    json.set_int(doc, "joined_at", time.now_ms())
+    json.set_int(doc, "last_seen_at", time.now_ms())
+    return db.insert(d, "room_members", doc)
+}
+
+fn room_members(d: Db, room_id: str) -> List<Json> {
+    let out = json.list()
+    for row in db.all(d, "room_members") {
+        if jstr(row, "room_id") == room_id { json.push(out, row) }
+    }
+    let wrap = json.object()
+    json.set(wrap, "items", out)
+    return json.get_list(wrap, "items")
+}
+
+fn room_member(d: Db, room_id: str, user: str) -> Json {
+    for row in room_members(d, room_id) {
+        if jstr(row, "user_id") == user { return row }
+    }
+    return json.object()
+}
+
+fn can_write(role: str) -> bool {
+    return role == "owner" || role == "member"
+}
+
+fn room_by_code(d: Db, code: str) -> Json {
+    let want = code.trim()
+    for row in db.all(d, "rooms") {
+        if jstr(row, "invite_code") == want && jstr(row, "status") == "open" { return row }
+    }
+    return json.object()
+}
+
+fn room_messages_since(d: Db, room_id: str, since: int) -> List<Json> {
+    let out = json.list()
+    for row in db.all(d, "room_messages") {
+        if jstr(row, "room_id") == room_id && jint(row, "created_at") >= since { json.push(out, row) }
+    }
+    let wrap = json.object()
+    json.set(wrap, "items", out)
+    return json.get_list(wrap, "items")
+}
+
+fn room_locks(d: Db, project: str) -> List<Json> {
+    let out = json.list()
+    let now = time.now_ms()
+    for row in db.all(d, "workspace_file_locks") {
+        if jstr(row, "project_id") == project && jint(row, "expires_at") > now { json.push(out, row) }
+    }
+    let wrap = json.object()
+    json.set(wrap, "items", out)
+    return json.get_list(wrap, "items")
+}
+
+fn lock_holder(d: Db, project: str, path: str) -> Json {
+    let now = time.now_ms()
+    for row in db.all(d, "workspace_file_locks") {
+        if jstr(row, "project_id") == project && jstr(row, "file_path") == path {
+            if jint(row, "expires_at") <= now {
+                db.delete(d, "workspace_file_locks", jstr(row, "id"))
+                continue
+            }
+            return row
+        }
+    }
+    return json.object()
+}
+
+fn lock_acquire(d: Db, project: str, path: str, agent: str, user: str) -> bool {
+    for attempt in 0..60 {
+        let holder = lock_holder(d, project, path)
+        if json.len(holder) == 0 {
+            let doc = json.object()
+            json.set_str(doc, "project_id", project)
+            json.set_str(doc, "file_path", path)
+            json.set_str(doc, "locked_by_agent", agent)
+            json.set_str(doc, "locked_by_user", user)
+            json.set_int(doc, "expires_at", time.now_ms() + 120000)
+            db.insert(d, "workspace_file_locks", doc)
+            db.flush(d)
+            return true
+        }
+        time.sleep_ms(400)
+    }
+    return false
+}
+
+fn lock_release(d: Db, project: str, path: str) -> void {
+    for row in db.all(d, "workspace_file_locks") {
+        if jstr(row, "project_id") == project && jstr(row, "file_path") == path {
+            db.delete(d, "workspace_file_locks", jstr(row, "id"))
+        }
+    }
+    db.flush(d)
+}
+
+fn room_touch(d: Db, member: Json, user: str) -> void {
+    if json.len(member) == 0 { return }
+    json.set_int(member, "last_seen_at", time.now_ms())
+    db.update(d, "room_members", jstr(member, "id"), member)
+}
+
+fn room_json(d: Db, room_id: str, user: str, since: int) -> str {
+    let room = db.get(d, "rooms", room_id)
+    let o = json.object()
+    match room {
+        some(r) => json.set(o, "room", r),
+        none => json.set(o, "room", json.object())
+    }
+    let me = room_member(d, room_id, user)
+    json.set(o, "me", me)
+    let now = time.now_ms()
+    let members = json.list()
+    for row in room_members(d, room_id) {
+        let view = json.parse_or(json.encode(row), json.object())
+        json.set_bool(view, "online", now - jint(row, "last_seen_at") < 15000)
+        json.push(members, view)
+    }
+    json.set(o, "members", members)
+    let msgs = json.list()
+    for row in room_messages_since(d, room_id, since) {
+        json.push(msgs, row)
+    }
+    json.set(o, "messages", msgs)
+    let mut project = ""
+    match room {
+        some(r) => { project = jstr(r, "project_id") },
+        none => { project = "" }
+    }
+    let locks = json.list()
+    let lock_now = time.now_ms()
+    for row in db.all(d, "workspace_file_locks") {
+        if jstr(row, "project_id") == project && jint(row, "expires_at") > lock_now { json.push(locks, row) }
+    }
+    json.set(o, "locks", locks)
+    let queue = json.list()
+    for row in db.all(d, "agent_execution_queue") {
+        if jstr(row, "room_id") == room_id { json.push(queue, row) }
+    }
+    json.set(o, "queue", queue)
+    json.set_str(o, "public_url", env_or("EXFLOW_PUBLIC_URL", ""))
+    return json.encode(o)
+}
+
+fn h_room_create(req: Request) -> Response {
+    let b = body_json(req)
+    let project = jstr(b, "project_id").trim()
+    let user = jstr(b, "user_id").trim()
+    let uname = jstr(b, "user_name").trim()
+    let name = jstr(b, "name").trim()
+    let mode = jstr(b, "mode").trim()
+    if !valid_id(project) { return fail(400, "bad_project", "Proyek tidak valid") }
+    if user.len() < 2 { return fail(400, "bad_user", "Identitas pengguna kosong") }
+    if !fs.exists(project_root(project) + "/project.json") {
+        return fail(404, "no_project", "Proyek tidak ada di disk")
+    }
+    match rooms_db() {
+        ok(d) => {
+            let room = json.object()
+            json.set_str(room, "project_id", project)
+            json.set_str(room, "name", if name.len() > 0 { name } else { project })
+            json.set_str(room, "invite_code", invite_code())
+            json.set_str(room, "created_by", user)
+            json.set_str(room, "mode", if mode == "tunnel" { "tunnel" } else { "lan" })
+            json.set_bool(room, "is_public", false)
+            json.set_str(room, "status", "open")
+            json.set_int(room, "created_at", time.now_ms())
+            let rid = db.insert(d, "rooms", room)
+            room_member_add(d, rid, user, uname, "owner")
+            db.flush(d)
+            return ok_json(room_json(d, rid, user, 0))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_join(req: Request) -> Response {
+    let b = body_json(req)
+    let code = jstr(b, "invite_code").trim()
+    let user = jstr(b, "user_id").trim()
+    let uname = jstr(b, "user_name").trim()
+    if user.len() < 2 { return fail(400, "bad_user", "Identitas pengguna kosong") }
+    match rooms_db() {
+        ok(d) => {
+            let room = room_by_code(d, code)
+            if json.len(room) == 0 { return fail(404, "no_room", "Kode undangan tidak berlaku") }
+            let rid = jstr(room, "id")
+            let existing = room_member(d, rid, user)
+            if json.len(existing) == 0 {
+                room_member_add(d, rid, user, uname, "member")
+                db.flush(d)
+            } else {
+                room_touch(d, existing, user)
+            }
+            return ok_json(room_json(d, rid, user, 0))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_list(req: Request) -> Response {
+    let user = req.query("user_id").unwrap_or("").trim()
+    match rooms_db() {
+        ok(d) => {
+            let out = json.list()
+            for room in db.all(d, "rooms") {
+                let rid = jstr(room, "id")
+                let me = room_member(d, rid, user)
+                if json.len(me) > 0 && jstr(room, "status") == "open" {
+                    let view = json.parse_or(json.encode(room), json.object())
+                    json.set_str(view, "role", jstr(me, "role"))
+                    json.push(out, view)
+                }
+            }
+            let o = json.object()
+            json.set(o, "rooms", out)
+            json.set_str(o, "public_url", env_or("EXFLOW_PUBLIC_URL", ""))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_get(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let user = req.query("user_id").unwrap_or("").trim()
+    let since = req.query("since").unwrap_or("0").to_int()
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            room_touch(d, me, user)
+            return ok_json(room_json(d, rid, user, since))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_message(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let text = jstr(b, "text").trim()
+    if text.len() == 0 { return fail(400, "empty", "Pesan kosong") }
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer hanya bisa membaca") }
+            let msg = json.object()
+            json.set_str(msg, "room_id", rid)
+            json.set_str(msg, "sender_type", "human")
+            json.set_str(msg, "user_id", user)
+            json.set_str(msg, "user_name", jstr(me, "name"))
+            json.set_str(msg, "content", text)
+            json.set_str(msg, "status", "done")
+            json.set_str(msg, "agent_model", "")
+            json.set_str(msg, "model_label", "")
+            json.set_bool(msg, "is_free_model", false)
+            json.set_int(msg, "created_at", time.now_ms())
+            let id = db.insert(d, "room_messages", msg)
+            room_touch(d, me, user)
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "id", id)
+            json.set_int(o, "created_at", jint(msg, "created_at"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_role(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let target = jstr(b, "member_id").trim()
+    let role = jstr(b, "role").trim()
+    if role != "member" && role != "viewer" { return fail(400, "bad_role", "Peran hanya member atau viewer") }
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if jstr(me, "role") != "owner" { return fail(403, "forbidden", "Hanya owner yang bisa mengubah peran") }
+            let row = db.get(d, "room_members", target)
+            match row {
+                some(m) => {
+                    if jstr(m, "room_id") != rid { return fail(404, "no_member", "Anggota tidak ditemukan") }
+                    json.set_str(m, "role", role)
+                    db.update(d, "room_members", target, m)
+                    db.flush(d)
+                    return ok_json(room_json(d, rid, user, 0))
+                },
+                none => return fail(404, "no_member", "Anggota tidak ditemukan")
+            }
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_close(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if jstr(me, "role") != "owner" { return fail(403, "forbidden", "Hanya owner yang bisa menutup room") }
+            let row = db.get(d, "rooms", rid)
+            match row {
+                some(r) => {
+                    json.set_str(r, "status", "closed")
+                    db.update(d, "rooms", rid, r)
+                    db.flush(d)
+                    let done = json.object()
+                    json.set_bool(done, "ok", true)
+                    return ok_json(json.encode(done))
+                },
+                none => return fail(404, "no_room", "Room tidak ditemukan")
+            }
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn room_msg_update(d: Db, msg_id: str, content: str, status: str, thinking: str, events: Json) -> void {
+    match db.get(d, "room_messages", msg_id) {
+        some(m) => {
+            json.set_str(m, "content", content)
+            json.set_str(m, "status", status)
+            json.set_str(m, "thinking_log", thinking)
+            json.set(m, "tool_calls", events)
+            db.update(d, "room_messages", msg_id, m)
+            db.flush(d)
+        },
+        none => { }
+    }
+}
+
+fn exec_tools_room(d: Db, project: str, user: str, agent: str, content: str) -> Json {
+    let root = project_root(project)
+    let results = json.list()
+    let events = json.list()
+    let mut count = 0
+    let mut rest = content
+    for guard in 0..8 {
+        let open = rest.index_of("<tool ")
+        if open < 0 { break }
+        let after = rest.slice(open, rest.len())
+        let gt = after.index_of(">")
+        if gt < 0 { break }
+        let close = after.index_of("</tool>")
+        if close < 0 { break }
+        let head = after.slice(0, gt)
+        let body = after.slice(gt + 1, close)
+        let name = attr(head, "name")
+        let path = attr(head, "path")
+        let writes = name != "read_file" && name != "list_dir"
+        let mut locked = true
+        if writes { locked = lock_acquire(d, project, path, agent, user) }
+        let res = if locked {
+            run_tool(root, name, path, body)
+        } else {
+            let refused = json.object()
+            json.set_str(refused, "tool", name)
+            json.set_str(refused, "path", path)
+            json.set_bool(refused, "ok", false)
+            json.set_str(refused, "detail", "File sedang dikunci agen lain, menunggu terlalu lama")
+            refused
+        }
+        if writes && locked { lock_release(d, project, path) }
+        let ev = json.object()
+        json.set_str(ev, "name", name)
+        json.set_str(ev, "path", path)
+        json.set_bool(ev, "ok", jbool(res, "ok"))
+        json.set_str(ev, "detail", jstr(res, "detail"))
+        json.push(events, ev)
+        json.push(results, res)
+        if jbool(res, "ok") { count = count + 1 }
+        rest = after.slice(close + 7, after.len())
+    }
+    let out = json.object()
+    json.set_int(out, "count", count)
+    json.set(out, "results", results)
+    json.set(out, "events", events)
+    return out
+}
+
+fn run_room_agent(d: Db, rid: str, msg_id: str, qid: str, project: str, user: str, agent: str, pick: str, prompt: str) -> void {
+    let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
+    let model = model_for(conf)
+    let msgs = json.list()
+    json.push(msgs, chat_msg("system", system_prompt(agent, project)))
+    json.push(msgs, chat_msg("user", prompt))
+    let events = json.list()
+    let mut content = ""
+    let mut thinking = "Menyiapkan " + agent_label(agent) + " dengan " + model
+    room_msg_update(d, msg_id, content, "streaming", thinking, events)
+    let mut touched = 0
+    for round in 0..MAX_ROUNDS {
+        thinking = "Langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + " · menunggu " + model
+        room_msg_update(d, msg_id, content, "streaming", thinking, events)
+        let res = chat_complete(conf, msgs, 0)
+        if !jbool(res, "ok") {
+            let raw = jstr(res, "error")
+            let short = if raw.len() > 240 { raw.slice(0, 240) + "..." } else { raw }
+            thinking = "Berhenti: " + short
+            room_msg_update(d, msg_id, content, "error", thinking, events)
+            room_queue_done(d, qid, "error")
+            touch_project(project, true)
+            return
+        }
+        let piece = jstr(res, "content").trim()
+        if piece.len() > 0 { content = if content.len() == 0 { piece } else { content + "\n\n" + piece } }
+        json.push(msgs, chat_msg("assistant", piece))
+        let run = exec_tools_room(d, project, user, agent, piece)
+        for ev in json.get_list(run, "events") {
+            json.push(events, ev)
+        }
+        let count = jint(run, "count")
+        touched = touched + count
+        room_msg_update(d, msg_id, content, "streaming", thinking, events)
+        if count == 0 {
+            thinking = "Selesai · " + touched.to_str() + " file berubah"
+            room_msg_update(d, msg_id, content, "done", thinking, events)
+            room_queue_done(d, qid, "done")
+            touch_project(project, true)
+            return
+        }
+        json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
+    }
+    thinking = "Batas langkah tercapai · " + touched.to_str() + " file berubah"
+    room_msg_update(d, msg_id, content, "done", thinking, events)
+    room_queue_done(d, qid, "done")
+    touch_project(project, true)
+}
+
+fn room_queue_done(d: Db, qid: str, status: str) -> void {
+    match db.get(d, "agent_execution_queue", qid) {
+        some(q) => {
+            json.set_str(q, "status", status)
+            json.set_int(q, "finished_at", time.now_ms())
+            db.update(d, "agent_execution_queue", qid, q)
+            db.flush(d)
+        },
+        none => { }
+    }
+}
+
+fn h_room_agent(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let text = jstr(b, "text").trim()
+    let pick = jstr(b, "model_id").trim()
+    let mut agent = jstr(b, "agent").trim()
+    if !valid_agent_id(agent) { agent = "kilo" }
+    if text.len() == 0 { return fail(400, "empty", "Instruksi kosong") }
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa memicu agen") }
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "room_id") == rid && jstr(row, "status") == "running" {
+                    return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.")
+                }
+            }
+            let room = db.get(d, "rooms", rid)
+            let mut project = ""
+            match room {
+                some(r) => { project = jstr(r, "project_id") },
+                none => return fail(404, "no_room", "Room tidak ditemukan")
+            }
+            let entry = registry_find(pick)
+            let label = if json.len(entry) > 0 { jstr(entry, "name") } else { model_for(agent_conf(load_conf(), agent)) }
+            let is_free = jbool(entry, "is_free")
+            let msg = json.object()
+            json.set_str(msg, "room_id", rid)
+            json.set_str(msg, "sender_type", "agent")
+            json.set_str(msg, "user_id", user)
+            json.set_str(msg, "user_name", jstr(me, "name"))
+            json.set_str(msg, "agent", agent)
+            json.set_str(msg, "agent_model", if pick.len() > 0 { pick } else { "free-auto" })
+            json.set_str(msg, "model_label", label)
+            json.set_bool(msg, "is_free_model", is_free)
+            json.set_str(msg, "prompt", text)
+            json.set_str(msg, "content", "")
+            json.set_str(msg, "thinking_log", "Dalam antrean")
+            json.set(msg, "tool_calls", json.list())
+            json.set_str(msg, "status", "queued")
+            json.set_int(msg, "created_at", time.now_ms())
+            let mid = db.insert(d, "room_messages", msg)
+            let q = json.object()
+            json.set_str(q, "room_id", rid)
+            json.set_str(q, "message_id", mid)
+            json.set_str(q, "triggered_by", user)
+            json.set_str(q, "model_id", if pick.len() > 0 { pick } else { "free-auto" })
+            json.set_str(q, "status", "running")
+            json.set_int(q, "created_at", time.now_ms())
+            json.set_int(q, "started_at", time.now_ms())
+            let qid = db.insert(d, "agent_execution_queue", q)
+            room_touch(d, me, user)
+            db.flush(d)
+            run_room_agent(d, rid, mid, qid, project, user, agent, pick, text)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            match db.get(d, "room_messages", mid) {
+                some(m) => json.set(o, "message", m),
+                none => json.set(o, "message", json.object())
+            }
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
 // ------------------------------------------------------------------ main ---
 fn main() -> int {
     let port = io.env("EXFLOW_PORT").unwrap_or("12001").to_int()
@@ -2798,6 +3334,15 @@ fn main() -> int {
     srv.post("/api/agents/:agent/login", h_agent_login)
     srv.get("/oauth/agent/:agent/callback", h_agent_oauth_callback)
     srv.get("/api/update/check", h_update_check)
+    srv.post("/api/rooms", h_room_create)
+    srv.post("/api/rooms/join", h_room_join)
+    srv.get("/api/rooms", h_room_list)
+    srv.get("/api/rooms/:id", h_room_get)
+    srv.post("/api/rooms/:id/message", h_room_message)
+    srv.post("/api/rooms/:id/agent", h_room_agent)
+    srv.post("/api/rooms/:id/role", h_room_role)
+    srv.post("/api/rooms/:id/close", h_room_close)
+    srv.static("/app/", "dist")
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)
     srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })

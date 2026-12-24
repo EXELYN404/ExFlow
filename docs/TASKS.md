@@ -20,37 +20,49 @@ Status legend: `[x]` shipped and verified, `[ ]` not started.
 - [x] `docs/DATABASE_SCHEMA.md` — v1 embedded store, v2 Postgres + RLS
 - [x] `docs/TASKS.md` — this file
 
-## Phase 2 — Room storage & realtime (v1, host engine)
+## Phase 2 — Room storage & sync (v1, host engine)
 
-- [ ] `std.db` store at `.exflow/rooms.db` with the five collections
-- [ ] `POST /api/rooms` create room from the active project + invite code
-- [ ] `POST /api/rooms/join` by invite code, `GET /api/rooms/:id` snapshot
-- [ ] `GET /ws/room/:id` WebSocket: `message.new`, `message.delta`,
-      `message.done`, `member.join`, `member.leave`, `typing`, `presence`
-- [ ] Role gate on every room endpoint (`viewer` is read-only)
-- [ ] Engine host mode: bind a LAN address, show the join URL in the UI
+- [x] `std.db` store at `<app data>/rooms.db` with the five collections
+- [x] `POST /api/rooms` create room from the active project + invite code
+- [x] `POST /api/rooms/join` by invite code, `GET /api/rooms/:id` snapshot
+- [x] Role gate on every room endpoint (`viewer` is read-only, `403` verified)
+- [x] Presence via `last_seen_at` (15 s window) instead of a socket
+- [x] 1.2 s polling sync (no WebSocket hub yet; see "Realtime upgrade")
+- [x] Engine serves the UI at `/app/index.html` so remote members use one origin
+- [x] Public invite URL from `EXFLOW_PUBLIC_URL` (Cloudflare quick tunnel)
+
+### Realtime upgrade (not done)
+A `/ws/room/:id` broadcast hub would cut latency below 1.2 s. Polling was chosen
+because the engine has no cross-connection registry yet.
 
 ## Phase 3 — Runner, queue & file locks
 
-- [ ] `@model` mention parser and per-message model id
-- [ ] Queue row per agent run, one active run per room
-- [ ] File lock acquire/release with 2-minute lease and reclaim on expiry
-- [ ] Stream thinking + tool calls into the message document
-- [ ] Cancel a run from any member with `member` role or higher
+- [x] Per-message model id, label, and FREE flag stored on the message
+- [x] Queue row per run, one active run per room (`409 busy` verified)
+- [x] File lock acquire/release, 2-minute lease, expired leases reclaimed
+- [x] Thinking + tool calls written into the message document per round
+- [ ] Cancel a running agent from the UI
+- [ ] `@model` mention parser in the composer
 
 ## Phase 4 — Three-pane UI
 
-- [ ] Left: members with presence, agent activity, file tree, `docs/` links
-- [ ] Center: room header with invite button, human/agent bubbles,
-      collapsible thinking, tool-call list, composer with model picker and
-      `/prd` `/tasks` shortcuts
-- [ ] Right: tabs for live preview, code viewer with lock badges, task board
-- [ ] Responsive: three columns on desktop, tabs on mobile
-- [ ] Viewer state disables the composer with an explicit reason
+- [x] Left: members with presence, role controls (owner), invite code + link,
+      file-lock list, leave button
+- [x] Center: room header, human/agent bubbles with model + FREE badge,
+      trigger attribution, collapsible thinking, tool-call list
+- [x] Composer: Agen/Diskusi toggle, model picker, agent chips, Enter to send
+- [x] Right: live preview pane with reload
+- [x] Responsive: three columns on desktop, Chat/Tim/Preview tabs on mobile
+- [x] Viewer state disables the composer with an explicit reason
+- [ ] Code viewer with syntax highlighting and lock badges
+- [ ] Task board panel (`docs/TASKS.md` rendered)
 
 ## Phase 5 — Verification
 
-- [ ] `npm run build` and `npx tsc -b` clean
-- [ ] Two-device join test over LAN with a real agent run
-- [ ] Concurrent write test: second agent waits for the lock
-- [ ] Viewer API test: agent trigger rejected with `403`
+- [x] `npm run build` and `npx tsc -b` clean
+- [x] Two-user join over the public tunnel (Ana owner, Budi + Citra members)
+- [x] Agent run triggered from the room UI answered on the host engine
+- [x] Concurrent runs: second request `409 busy`, first completes `200`
+- [x] Viewer API test: agent trigger rejected with `403`
+- [ ] Two physical devices on one Wi-Fi with the APK build
+- [ ] File-lock contention test with two agents writing one file

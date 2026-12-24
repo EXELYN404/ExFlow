@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, FolderKanban, GraduationCap, Info, Package, RefreshCw, Wand2 } from 'lucide-react';
+import { ArrowUpRight, FolderKanban, GraduationCap, Info, Package, RefreshCw, Users, Wand2 } from 'lucide-react';
 import { ExFlowProvider, useExFlow } from './lib/store';
 import { KelasPage } from './pages/KelasPage';
 import { ProjekPage } from './pages/ProjekPage';
 import { AgentPage } from './pages/AgentPage';
+import { RuangPage } from './pages/RuangPage';
 import { BrandMark } from './components/Logos';
 import { Sheet, Toast } from './components/Ui';
 import { UpdateDialog } from './components/UpdateSheet';
@@ -16,12 +17,13 @@ import {
   type UpdateInfo,
 } from './lib/update';
 
-type Tab = 'kelas' | 'proyek' | 'agent';
+type Tab = 'kelas' | 'proyek' | 'agent' | 'ruang';
 
 const TABS: { id: Tab; label: string; icon: typeof GraduationCap }[] = [
   { id: 'kelas', label: 'Kelas', icon: GraduationCap },
   { id: 'proyek', label: 'Proyek', icon: FolderKanban },
   { id: 'agent', label: 'Agent', icon: Wand2 },
+  { id: 'ruang', label: 'Ruang', icon: Users },
 ];
 
 function useWide() {
@@ -77,7 +79,7 @@ function Shell() {
   const { active, selected, toast, projects, health } = useExFlow();
   const [tab, setTab] = useState<Tab>(() => {
     const query = new URLSearchParams(window.location.search).get('tab');
-    return query === 'proyek' || query === 'agent' ? query : 'kelas';
+    return query === 'proyek' || query === 'agent' || query === 'ruang' ? query : 'kelas';
   });
   const [about, setAbout] = useState(false);
   const [version, setVersion] = useState('');
@@ -154,7 +156,11 @@ function Shell() {
       )}
 
       <main className="relative min-h-0 flex-1">
-        {wide ? (
+        {wide && tab === 'ruang' ? (
+          <div className="h-full overflow-hidden pb-[calc(env(safe-area-inset-bottom)+70px)]">
+            <RuangPage />
+          </div>
+        ) : wide ? (
           <div className="grid h-full grid-cols-3 gap-1 bg-canvas">
             <div className="min-h-0 overflow-y-auto">
               <KelasPage />
@@ -171,6 +177,10 @@ function Shell() {
             <div className="h-full overflow-hidden pb-[calc(env(safe-area-inset-bottom)+74px)]">
               <AgentPage />
             </div>
+          ) : tab === 'ruang' ? (
+            <div className="h-full overflow-hidden pb-[calc(env(safe-area-inset-bottom)+74px)]">
+              <RuangPage />
+            </div>
           ) : (
             <div className="h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+88px)]">
               {tab === 'kelas' && <KelasPage />}
@@ -180,7 +190,7 @@ function Shell() {
         )}
       </main>
 
-      {!wide && <TabBar tab={tab} onChange={setTab} badge={active.length} />}
+      <TabBar tab={tab} onChange={setTab} badge={active.length} />
       <Toast message={toast} />
 
       <Sheet

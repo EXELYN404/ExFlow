@@ -1,0 +1,707 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  Bot,
+  Check,
+  ChevronDown,
+  Copy,
+  DoorOpen,
+  Hash,
+  Lock,
+  Radio,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { useExFlow } from '../lib/store';
+import { FreeBadge, ModelSelector } from '../components/ModelSelector';
+import { RichText } from '../components/Code';
+import { Segmented } from '../components/Ui';
+import type { AgentId } from '../lib/types';
+
+type Role = 'owner' | 'member' | 'viewer';
+
+type Member = {
+  id: string;
+  user_id: string;
+  name: string;
+  role: Role;
+  online: boolean;
+  preferred_model?: string;
+};
+
+type ToolCall = { name: string; path: string; ok: boolean; detail?: string };
+
+type RoomMessage = {
+  id: string;
+  sender_type: 'human' | 'agent' | 'system';
+  user_id: string;
+  user_name: string;
+  agent?: string;
+  agent_model?: string;
+  model_label?: string;
+  is_free_model?: boolean;
+  content: string;
+  prompt?: string;
+  thinking_log?: string;
+  tool_calls?: ToolCall[];
+  status: 'queued' | 'streaming' | 'done' | 'error' | 'cancelled';
+  created_at: number;
+};
+
+type RoomLock = { file_path: string; locked_by_agent: string; locked_by_user: string; expires_at: number };
+
+type RoomPayload = {
+  room: { id: string; project_id: string; name: string; invite_code: string; mode: string; status: string };
+  me: Member;
+  members: Member[];
+  messages: RoomMessage[];
+  locks: RoomLock[];
+  queue: { status: string }[];
+  public_url: string;
+};
+
+type Identity = { id: string; name: string };
+
+const IDENTITY_KEY = 'exflow.room_identity';
+const ROOM_KEY = 'exflow.room_id';
+
+function loadIdentity(): Identity | null {
+  try {
+    const raw = localStorage.getItem(IDENTITY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Identity;
+    return parsed?.id && parsed?.name ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveIdentity(identity: Identity) {
+  try {
+    localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+  } catch {
+    /* storage full */
+  }
+}
+
+const newUserId = () =>
+  `u_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+
+const timeOf = (ms: number) =>
+  new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+function AgentBubble({ message }: { message: RoomMessage }) {
+  const [open, setOpen] = useState(false);
+  const tools = message.tool_calls ?? [];
+  const busy = message.status === 'streaming' || message.status === 'queued';
+
+  return (
+    <div className="flex gap-2.5">
+      <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-ink">
+        <Bot size={13} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-silver">
+          <span className="font-semibold text-ink">{message.model_label || message.agent || 'Agent'}</span>
+          {message.is_free_model && <FreeBadge small />}
+          <span>· dipicu {message.user_name}</span>
+          <span>· {timeOf(message.created_at)}</span>
+        </div>
+
+        {message.prompt && (
+          <p className="mt-1 rounded-[10px] bg-elevated px-2.5 py-1.5 text-[10.5px] leading-relaxed text-muted">
+            {message.prompt}
+          </p>
+        )}
+
+        <div className="mt-1.5 rounded-[14px] bg-surface px-3 py-2.5">
+          {message.content ? (
+            <div className="text-[12.5px] leading-relaxed text-ink">
+              <RichText text={message.content} />
+            </div>
+          ) : (
+            <p className="text-[12px] text-muted">
+              {message.status === 'queued' ? 'Menunggu antrean…' : 'Menulis…'}
+            </p>
+          )}
+
+          {busy && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-silver">
+              <span className="h-1.5 w-1.5 animate-pulseSoft rounded-full bg-warn" />
+              {message.thinking_log || 'Bekerja'}
+            </p>
+          )}
+
+          {!busy && message.thinking_log && (
+            <div className="mt-1.5">
+              <button
+                type="button"
+                onClick={() => setOpen((prev) => !prev)}
+                className="flex items-center gap-1 text-[10px] font-medium text-silver"
+              >
+                <ChevronDown
+                  size={11}
+                  className={`transition ${open ? 'rotate-180' : ''}`}
+                />
+                {message.status === 'error' ? 'Kenapa berhenti' : 'Proses berpikir'}
+              </button>
+              {open && (
+                <p className="mt-1 whitespace-pre-wrap rounded-[10px] bg-elevated px-2.5 py-2 text-[10.5px] leading-relaxed text-muted">
+                  {message.thinking_log}
+                </p>
+              )}
+            </div>
+          )}
+
+          {tools.length > 0 && (
+            <div className="mt-2 space-y-1 border-t border-hairline pt-1.5">
+              {tools.slice(-6).map((tool, index) => (
+                <p key={`${tool.path}-${index}`} className="flex items-center gap-1.5 text-[10px] text-muted">
+                  <span className={tool.ok ? 'text-success' : 'text-danger'}>
+                    {tool.ok ? <Check size={10} /> : '×'}
+                  </span>
+                  <span className="font-mono text-[9.5px] text-silver">{tool.name}</span>
+                  <span className="truncate font-mono text-[9.5px]">{tool.path}</span>
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function RuangPage() {
+  const { projects, selected, modelGroups, preferredModel, pickModel } = useExFlow();
+  const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
+  const [nameDraft, setNameDraft] = useState('');
+  const [roomId, setRoomId] = useState<string>(() => localStorage.getItem(ROOM_KEY) || '');
+  const [data, setData] = useState<RoomPayload | null>(null);
+  const [error, setError] = useState('');
+  const [code, setCode] = useState('');
+  const [mode, setMode] = useState<'lan' | 'tunnel'>('lan');
+  const [projectId, setProjectId] = useState(selected?.id ?? '');
+  const [roomName, setRoomName] = useState('');
+  const [text, setText] = useState('');
+  const [asAgent, setAsAgent] = useState(true);
+  const [agent, setAgent] = useState<AgentId>('kilo');
+  const [modelOpen, setModelOpen] = useState(false);
+  const [pane, setPane] = useState<'chat' | 'team' | 'live'>('chat');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState('');
+  const scroller = useRef<HTMLDivElement | null>(null);
+
+  const current = useMemo(
+    () => modelGroups.flatMap((group) => group.models).find((item) => item.id === preferredModel) ?? modelGroups[0]?.models[0],
+    [modelGroups, preferredModel],
+  );
+
+  const load = useCallback(async () => {
+    if (!roomId || !identity) return;
+    try {
+      const res = await api.get<RoomPayload>(`/rooms/${roomId}?user_id=${identity.id}&since=0`);
+      setData(res);
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Room tidak bisa dimuat');
+    }
+  }, [roomId, identity]);
+
+  useEffect(() => {
+    if (!roomId || !identity) return;
+    void load();
+    const timer = window.setInterval(() => void load(), 1200);
+    return () => window.clearInterval(timer);
+  }, [roomId, identity, load]);
+
+  useEffect(() => {
+    if (pane !== 'chat') return;
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [data?.messages.length, pane]);
+
+  const join = async (invite: string) => {
+    if (!identity) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post<RoomPayload>('/rooms/join', {
+        invite_code: invite.trim(),
+        user_id: identity.id,
+        user_name: identity.name,
+      });
+      localStorage.setItem(ROOM_KEY, res.room.id);
+      setRoomId(res.room.id);
+      setData(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Gagal bergabung');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = async () => {
+    if (!identity) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.post<RoomPayload>('/rooms', {
+        project_id: projectId,
+        name: roomName,
+        user_id: identity.id,
+        user_name: identity.name,
+        mode,
+      });
+      localStorage.setItem(ROOM_KEY, res.room.id);
+      setRoomId(res.room.id);
+      setData(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Gagal membuat room');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = async () => {
+    if (!identity || !data || !text.trim() || busy) return;
+    const body = { user_id: identity.id, text: text.trim(), model_id: preferredModel, agent };
+    setBusy(true);
+    setText('');
+    try {
+      if (asAgent) await api.post(`/rooms/${data.room.id}/agent`, body);
+      else await api.post(`/rooms/${data.room.id}/message`, { user_id: identity.id, text: body.text });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Pesan gagal dikirim');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setRole = async (memberId: string, role: Role) => {
+    if (!identity || !data) return;
+    try {
+      const res = await api.post<RoomPayload>(`/rooms/${data.room.id}/role`, {
+        user_id: identity.id,
+        member_id: memberId,
+        role,
+      });
+      setData(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Peran gagal diubah');
+    }
+  };
+
+  const copy = async (value: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      window.setTimeout(() => setCopied(''), 1500);
+    } catch {
+      setError('Salin manual: ' + value);
+    }
+  };
+
+  if (!identity) {
+    return (
+      <div className="mx-auto w-full max-w-[420px] px-4 pb-28 pt-6">
+        <div className="rounded-[22px] bg-surface p-5 shadow-card">
+          <p className="text-[15px] font-semibold text-ink">Nama tampilan</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-muted">
+            Nama ini terlihat oleh tim di room. Tidak perlu akun, cukup nama.
+          </p>
+          <input
+            value={nameDraft}
+            onChange={(event) => setNameDraft(event.target.value)}
+            placeholder="Misal: Ana"
+            className="mt-3 w-full rounded-[12px] bg-elevated px-3 py-2.5 text-[13px] text-ink outline-none placeholder:text-silver"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const name = nameDraft.trim();
+              if (name.length < 2) return;
+              const next = { id: newUserId(), name };
+              saveIdentity(next);
+              setIdentity(next);
+            }}
+            className="mt-3 w-full rounded-[12px] bg-ink py-2.5 text-[12.5px] font-semibold text-canvas active:scale-[0.99]"
+          >
+            Lanjut
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!roomId || !data) {
+    return (
+      <div className="mx-auto w-full max-w-[460px] px-4 pb-28 pt-5">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-silver">Ruang kolaborasi</p>
+        <h1 className="mt-1 text-[22px] font-semibold tracking-[-0.03em] text-ink">Kerja bareng tim</h1>
+        <p className="mt-1 text-[12px] leading-relaxed text-muted">
+          Satu workspace, satu antrean agen. Host menjalankan room, anggota lain masuk dengan kode undangan.
+        </p>
+
+        <div className="mt-4 rounded-[20px] bg-surface p-4 shadow-card">
+          <p className="text-[12.5px] font-semibold text-ink">Buat room (host)</p>
+          <label className="mt-2 block text-[10px] font-semibold uppercase tracking-[0.1em] text-silver">
+            Proyek
+          </label>
+          <select
+            value={projectId || selected?.id || ''}
+            onChange={(event) => setProjectId(event.target.value)}
+            className="mt-1 w-full rounded-[12px] bg-elevated px-3 py-2.5 text-[12.5px] text-ink outline-none"
+          >
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+
+          <label className="mt-2.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-silver">
+            Nama room
+          </label>
+          <input
+            value={roomName}
+            onChange={(event) => setRoomName(event.target.value)}
+            placeholder="Toko Sepatu Sprint"
+            className="mt-1 w-full rounded-[12px] bg-elevated px-3 py-2.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
+          />
+
+          <div className="mt-3">
+            <Segmented
+              value={mode}
+              onChange={(next) => setMode(next)}
+              options={[
+                { value: 'lan', label: 'LAN / Hotspot' },
+                { value: 'tunnel', label: 'Online (tunnel)' },
+              ]}
+            />
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+              {mode === 'lan'
+                ? 'Perangkat harus di jaringan yang sama. Kode undangan tetap berlaku.'
+                : 'Host membuka tunnel publik agar tim bisa masuk dari jaringan lain.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={busy || projects.length === 0}
+            onClick={() => void create()}
+            className="mt-3 w-full rounded-[12px] bg-ink py-2.5 text-[12.5px] font-semibold text-canvas disabled:opacity-40"
+          >
+            {busy ? 'Membuat…' : 'Buat room'}
+          </button>
+        </div>
+
+        <div className="mt-3 rounded-[20px] bg-surface p-4 shadow-card">
+          <p className="text-[12.5px] font-semibold text-ink">Gabung room</p>
+          <div className="mt-2 flex gap-2">
+            <input
+              value={code}
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+              placeholder="Kode undangan"
+              className="min-w-0 flex-1 rounded-[12px] bg-elevated px-3 py-2.5 font-mono text-[13px] tracking-[0.12em] text-ink outline-none placeholder:font-sans placeholder:tracking-normal placeholder:text-silver"
+            />
+            <button
+              type="button"
+              disabled={busy || code.trim().length < 4}
+              onClick={() => void join(code)}
+              className="rounded-[12px] bg-elevated px-3.5 text-[12px] font-semibold text-ink disabled:opacity-40"
+            >
+              Gabung
+            </button>
+          </div>
+        </div>
+
+        {error && <p className="mt-3 text-[11.5px] leading-relaxed text-danger">{error}</p>}
+      </div>
+    );
+  }
+
+  const role = (data.me.role ?? 'viewer') as Role;
+  const writable = role === 'owner' || role === 'member';
+  const inviteLink = data.public_url ? `${data.public_url.replace(/\/$/, '')}/app/index.html` : '';
+
+  const team = (
+    <div className="space-y-3">
+      <div className="rounded-[16px] bg-surface p-3">
+        <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
+          <Users size={11} /> Anggota · {data.members.length}
+        </p>
+        <div className="mt-2 space-y-1">
+          {data.members.map((member) => (
+            <div key={member.id} className="flex items-center gap-2">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  member.online ? 'bg-success' : 'bg-hairline'
+                }`}
+              />
+              <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink">
+                {member.name}
+                {member.user_id === identity.id && <span className="text-silver"> · kamu</span>}
+              </span>
+              {role === 'owner' && member.user_id !== identity.id ? (
+                <select
+                  value={member.role}
+                  onChange={(event) => void setRole(member.id, event.target.value as Role)}
+                  className="rounded-full bg-elevated px-1.5 py-0.5 text-[9px] text-muted outline-none"
+                >
+                  <option value="member">member</option>
+                  <option value="viewer">viewer</option>
+                </select>
+              ) : (
+                <span className="rounded-full bg-elevated px-1.5 py-0.5 text-[9px] text-muted">
+                  {member.role}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-[16px] bg-surface p-3">
+        <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
+          <Hash size={11} /> Undangan
+        </p>
+        <button
+          type="button"
+          onClick={() => void copy(data.room.invite_code, 'code')}
+          className="mt-2 w-full rounded-[10px] bg-elevated py-2 font-mono text-[15px] tracking-[0.3em] text-ink"
+        >
+          {data.room.invite_code}
+        </button>
+        {inviteLink && (
+          <button
+            type="button"
+            onClick={() => void copy(inviteLink, 'link')}
+            className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-[10px] bg-elevated py-1.5 text-[10px] text-muted"
+          >
+            {copied === 'link' ? <Check size={10} /> : <Copy size={10} />}
+            {copied === 'link' ? 'Tautan tersalin' : 'Salin tautan publik'}
+          </button>
+        )}
+        <p className="mt-1.5 text-[9.5px] leading-relaxed text-silver">
+          {data.room.mode === 'tunnel'
+            ? 'Mode online: anggota lain membuka tautan ini dari jaringan mana pun.'
+            : 'Mode LAN: bagikan alamat host di jaringan yang sama.'}
+        </p>
+      </div>
+
+      <div className="rounded-[16px] bg-surface p-3">
+        <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
+          <Lock size={11} /> Kunci file
+        </p>
+        {data.locks.length === 0 ? (
+          <p className="mt-1.5 text-[10.5px] text-silver">Tidak ada file terkunci.</p>
+        ) : (
+          <div className="mt-1.5 space-y-1">
+            {data.locks.map((lock) => (
+              <p key={lock.file_path} className="truncate font-mono text-[9.5px] text-muted">
+                {lock.file_path} · {lock.locked_by_agent}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          localStorage.removeItem(ROOM_KEY);
+          setRoomId('');
+          setData(null);
+        }}
+        className="flex w-full items-center justify-center gap-1.5 rounded-[12px] bg-surface py-2 text-[10.5px] text-muted"
+      >
+        <DoorOpen size={11} /> Keluar dari tampilan room
+      </button>
+    </div>
+  );
+
+  const chat = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+        {data.messages.length === 0 && (
+          <div className="mt-10 text-center">
+            <Radio size={18} className="mx-auto text-silver" />
+            <p className="mt-2 text-[12px] text-muted">Room siap. Mulai diskusi atau panggil agen.</p>
+          </div>
+        )}
+        {data.messages.map((message) =>
+          message.sender_type === 'agent' ? (
+            <AgentBubble key={message.id} message={message} />
+          ) : (
+            <div key={message.id} className="flex gap-2.5">
+              <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-[10px] font-semibold text-ink">
+                {message.user_name.slice(0, 1).toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <p className="text-[10px] text-silver">
+                  <span className="font-semibold text-ink">{message.user_name}</span> ·{' '}
+                  {timeOf(message.created_at)}
+                </p>
+                <p className="mt-1 rounded-[14px] bg-surface px-3 py-2 text-[12.5px] leading-relaxed text-ink">
+                  {message.content}
+                </p>
+              </div>
+            </div>
+          ),
+        )}
+      </div>
+
+      <div className="shrink-0 border-t border-hairline px-2.5 pb-2.5 pt-2">
+        {writable ? (
+          <>
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <Segmented
+                value={asAgent ? 'agent' : 'human'}
+                onChange={(next) => setAsAgent(next === 'agent')}
+                options={[
+                  { value: 'agent', label: 'Agen' },
+                  { value: 'human', label: 'Diskusi' },
+                ]}
+              />
+              {asAgent && (
+                <button
+                  type="button"
+                  onClick={() => setModelOpen(true)}
+                  className="ml-auto flex min-w-0 items-center gap-1 rounded-full bg-elevated px-2 py-1 text-[10px] font-medium text-ink"
+                >
+                  <span className="truncate">{current?.name ?? 'Model'}</span>
+                  {current?.is_free && <FreeBadge small />}
+                  <ChevronDown size={10} className="text-muted" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-end gap-2 rounded-[14px] bg-elevated p-1.5">
+              <textarea
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+                rows={1}
+                placeholder={
+                  asAgent ? `Instruksi untuk ${agent}…` : 'Tulis pesan untuk tim…'
+                }
+                className="max-h-28 min-h-[34px] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
+              />
+              <button
+                type="button"
+                disabled={busy || !text.trim()}
+                onClick={() => void send()}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-ink text-canvas disabled:opacity-30"
+              >
+                <ArrowUp size={15} strokeWidth={2.4} />
+              </button>
+            </div>
+            {asAgent && (
+              <div className="mt-1.5 flex gap-1">
+                {(['kilo', 'opencode', 'openhands'] as AgentId[]).map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setAgent(id)}
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-medium ${
+                      agent === id ? 'bg-ink text-canvas' : 'bg-elevated text-muted'
+                    }`}
+                  >
+                    {id}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="rounded-[12px] bg-elevated px-3 py-2 text-center text-[10.5px] text-muted">
+            Anda viewer. Chat dan pemicu agen dikunci oleh engine.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  const live = (
+    <div className="flex min-h-0 flex-1 flex-col p-2.5">
+      <iframe
+        title="Live preview"
+        src={`/preview/${data.room.project_id}/index.html`}
+        className="min-h-0 w-full flex-1 rounded-[12px] border-0 bg-white"
+      />
+      <button
+        type="button"
+        onClick={() => void load()}
+        className="mt-2 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
+      >
+        <RefreshCw size={10} /> Muat ulang
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col lg:flex-row lg:gap-3 lg:px-4 lg:pb-3 lg:pt-1">
+      <aside className="hidden w-[228px] shrink-0 overflow-y-auto lg:block">{team}</aside>
+
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none bg-canvas lg:rounded-[18px] lg:bg-surface/40">
+        <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-3 py-2">
+          <span className="grid h-6 w-6 place-items-center rounded-full bg-elevated text-[9px] font-semibold text-ink">
+            {data.room.name.slice(0, 1).toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[12px] font-semibold text-ink">{data.room.name}</p>
+            <p className="truncate text-[9px] text-silver">
+              {data.room.project_id} · {data.members.length} anggota · {role}
+            </p>
+          </div>
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              data.queue.some((item) => item.status === 'running') ? 'bg-warn' : 'bg-success'
+            }`}
+          />
+        </div>
+
+        <div className="min-h-0 flex-1 lg:hidden">
+          {pane === 'chat' ? chat : pane === 'team' ? <div className="p-3">{team}</div> : live}
+        </div>
+        <div className="hidden min-h-0 flex-1 lg:flex">{chat}</div>
+
+        <div className="shrink-0 border-t border-hairline px-2 py-1.5 lg:hidden">
+          <Segmented
+            value={pane}
+            onChange={setPane}
+            options={[
+              { value: 'chat', label: 'Chat' },
+              { value: 'team', label: 'Tim' },
+              { value: 'live', label: 'Preview' },
+            ]}
+          />
+        </div>
+      </section>
+
+      <aside className="hidden w-[300px] shrink-0 lg:flex lg:flex-col">{live}</aside>
+
+      {error && (
+        <p className="absolute bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-danger/15 px-3 py-1.5 text-[10.5px] text-danger">
+          {error}
+        </p>
+      )}
+
+      <ModelSelector
+        groups={modelGroups}
+        value={preferredModel}
+        open={modelOpen}
+        onClose={() => setModelOpen(false)}
+        onPick={(id) => void pickModel(id)}
+        title="Model untuk pesan ini"
+      />
+    </div>
+  );
+}
