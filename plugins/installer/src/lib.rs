@@ -10,13 +10,6 @@ const PLUGIN_PACKAGE: &str = "com.exelyn.exflow";
 #[cfg(any(target_os = "android", test))]
 const PLUGIN_CLASS_NAME: &str = "InstallerPlugin";
 
-/// Tauri resolves a mobile plugin as `<package with slashes>/<class>`. Building
-/// that path here keeps the Rust side and the Kotlin file in step; passing the
-/// full class name as the package makes startup abort with ClassNotFound.
-#[cfg(any(target_os = "android", test))]
-fn android_plugin_path() -> String {
-    format!("{}/{}", PLUGIN_PACKAGE.replace('.', "/"), PLUGIN_CLASS_NAME)
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,7 +130,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             #[cfg(target_os = "android")]
             {
                 match api.register_android_plugin(PLUGIN_PACKAGE, PLUGIN_CLASS_NAME) {
-                    Ok(handle) => app.manage(Installer(handle)),
+                    Ok(handle) => {
+                        app.manage(Installer(handle));
+                    }
                     // A missing Kotlin plugin must not abort startup; the
                     // commands then report that updates need the Android app.
                     Err(err) => eprintln!("installer plugin unavailable: {err}"),
@@ -158,7 +153,9 @@ mod tests {
 
     #[test]
     fn android_plugin_path_matches_the_kotlin_class() {
-        assert_eq!(android_plugin_path(), "com/exelyn/exflow/InstallerPlugin");
+        // Mirrors tauri's own resolution: <package with slashes>/<class>.
+        let path = format!("{}/{}", PLUGIN_PACKAGE.replace('.', "/"), PLUGIN_CLASS_NAME);
+        assert_eq!(path, "com/exelyn/exflow/InstallerPlugin");
     }
 
     #[test]
