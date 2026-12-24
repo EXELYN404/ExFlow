@@ -34,19 +34,39 @@ stage() {
 stage aarch64-linux-android arm64-v8a
 stage x86_64-linux-android x86_64
 
-python3 - "$MANIFEST" <<'PY'
+python3 - "$APP" "$MANIFEST" <<'PY'
 import sys
+from pathlib import Path
 
-path = sys.argv[1]
-xml = open(path).read()
+app = Path(sys.argv[1])
+manifest = Path(sys.argv[2])
+
+xml = manifest.read_text()
 if 'android:extractNativeLibs' in xml:
-    print('extractNativeLibs already set')
+    xml = xml.replace(' android:extractNativeLibs="true"', '')
+    manifest.write_text(xml)
+    print('removed manifest extractNativeLibs')
+
+gradle = next(p for p in (app / 'build.gradle.kts', app / 'build.gradle') if p.exists())
+text = gradle.read_text()
+if 'useLegacyPackaging' in text:
+    print('useLegacyPackaging already set')
 else:
-    xml = xml.replace(
-        '<application',
-        '<application android:extractNativeLibs="true"',
-        1,
+    block = (
+        '    packaging {\n'
+        '        jniLibs {\n'
+        '            useLegacyPackaging = true\n'
+        '        }\n'
+        '    }\n'
+    ) if gradle.suffix == '.kts' else (
+        '    packagingOptions {\n'
+        '        jniLibs {\n'
+        '            useLegacyPackaging true\n'
+        '        }\n'
+        '    }\n'
     )
-    open(path, 'w').write(xml)
-    print('patched extractNativeLibs')
+    marker = 'android {\n'
+    at = text.index(marker) + len(marker)
+    gradle.write_text(text[:at] + block + text[at:])
+    print(f'patched {gradle.name} useLegacyPackaging')
 PY
