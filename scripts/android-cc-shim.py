@@ -11,8 +11,8 @@ import subprocess
 import sys
 
 HOST_INCLUDE = "/usr/include/x86_64-linux-gnu"
-OPENSSL_LIBS = {"-lssl", "-lcrypto", "-lpthread"}  # bionic keeps pthread inside libc
-MBEDTLS_LIBS = ["-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
+HOST_ONLY_LIBS = {"-lssl", "-lcrypto", "-lcurl", "-lpthread"}  # bionic keeps pthread inside libc
+LINK_LIBS = ["-lcurl", "-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
 
 real_cc = os.environ["EXFLOW_REAL_CC"]
 deps = os.environ["EXFLOW_DEPS"]
@@ -25,7 +25,7 @@ while index < len(args):
     if arg == "-I" and index + 1 < len(args) and args[index + 1] == HOST_INCLUDE:
         index += 2
         continue
-    if arg in OPENSSL_LIBS:
+    if arg in HOST_ONLY_LIBS:
         index += 1
         continue
     cleaned.append(arg)
@@ -33,6 +33,6 @@ while index < len(args):
 
 command = [real_cc, f"-I{deps}/include", "-L" + deps + "/lib", *cleaned]
 if "-c" not in cleaned:
-    command.extend(MBEDTLS_LIBS)
+    command.extend(LINK_LIBS)
 
 sys.exit(subprocess.call(command))

@@ -70,6 +70,9 @@ jobs:
       - name: Generate Android project
         run: npx tauri android init --ci
 
+      - name: Allow loopback cleartext for the engine
+        run: bash scripts/patch-android-cleartext.sh
+
       - name: Build APK
         run: npx tauri android build --apk --target aarch64
 
