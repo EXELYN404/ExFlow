@@ -58,12 +58,12 @@ export const AGENTS: AgentMeta[] = [
     logo: 'openhands',
     login: {
       label: 'Masuk dengan OpenHands Cloud',
-      hint: 'app.all-hands.dev · OAuth GitHub / GitLab',
-      page: 'https://app.all-hands.dev/login',
+      hint: 'app.all-hands.dev · pakai LLM API Key, bukan Cloud API Key',
+      page: 'https://app.all-hands.dev/settings/api-keys',
       methods: ['github'],
       free: {
-        label: 'Rute gratis',
-        hint: 'Kuota bersama ExFlow, tanpa login. Bisa dibatasi provider.',
+        label: 'Model gratis OpenHands',
+        hint: 'deepseek-v4-flash lewat LLM proxy, tetap butuh LLM API Key.',
       },
     },
   },

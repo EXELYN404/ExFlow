@@ -423,6 +423,7 @@ fn provider_base(p: str) -> str {
     if p == "nvidia" { return "https://integrate.api.nvidia.com/v1" }
     if p == "gemini" { return "https://generativelanguage.googleapis.com/v1beta/openai" }
     if p == "opencode" { return "https://opencode.ai/zen/v1" }
+    if p == "openhands" { return env_or("OPENHANDS_BASE", "https://llm-proxy.app.all-hands.dev/v1") }
     if p == "free" { return free_base() }
     return ""
 }
@@ -1031,6 +1032,11 @@ fn candidate_models(c: Json) -> List<str> {
         out.push(if saved.len() > 0 { saved } else { "openrouter/auto" })
     } else if p == "gemini" {
         out.push(if saved.len() > 0 { saved } else { "gemini-2.0-flash" })
+    } else if p == "openhands" {
+        out.push(if saved.len() > 0 { saved } else { env_or("OPENHANDS_MODEL", "openhands/deepseek-v4.1-flash") })
+        out.push("openhands/deepseek-v4-flash")
+        out.push("deepseek-v4.1-flash")
+        out.push("openhands/claude-sonnet-4-5-20250929")
     } else if p == "opencode" {
         out.push(if saved.len() > 0 { saved } else { "grok-code" })
     } else if saved.len() > 0 {
@@ -1802,7 +1808,9 @@ fn h_agent_key(req: Request) -> Response {
     let body = body_json(req)
     let key = jstr(body, "api_key").trim()
     if key.len() < 8 { return fail(400, "invalid_key", "Kunci terlalu pendek") }
-    let provider = detect_provider(key)
+    let mut provider = detect_provider(key)
+    // OpenHands LLM keys are sk- shaped like OpenCode's, so the agent decides the route.
+    if agent == "openhands" && (provider == "custom" || provider == "opencode") { provider = "openhands" }
     if provider == "nvidia" {
         return fail(400, "nvidia_research", "Kunci nvapi- khusus Exelyn Research. Agen yang menulis file memakai kunci OpenRouter, Gemini, OpenCode, atau Base URL sendiri.")
     }
@@ -1858,7 +1866,7 @@ fn agent_login_page(agent: str) -> str {
     if custom.len() > 0 { return custom }
     if agent == "kilo" { return "https://app.kilo.ai/users/sign_in" }
     if agent == "opencode" { return "https://opencode.ai/console/login" }
-    return "https://app.all-hands.dev/login"
+    return "https://app.all-hands.dev/settings/api-keys"
 }
 
 fn agent_oauth_ready(agent: str) -> bool {
