@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 HOST_INCLUDE = "/usr/include/x86_64-linux-gnu"
-OPENSSL_LIBS = {"-lssl", "-lcrypto"}
+OPENSSL_LIBS = {"-lssl", "-lcrypto", "-lpthread"}  # bionic keeps pthread inside libc
 MBEDTLS_LIBS = ["-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
 
 real_cc = os.environ["EXFLOW_REAL_CC"]

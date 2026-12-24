@@ -47,6 +47,26 @@
     outline: none;
   }
 
+  /* Android WebView keeps a few UA blues (autofill, non-keyboard focus). */
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  textarea:-webkit-autofill:focus {
+    -webkit-text-fill-color: #ffffff;
+    -webkit-box-shadow: 0 0 0 1000px #19191c inset;
+  }
+
+  button,
+  [role='button'] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
   :focus-visible {
     outline: 1.5px solid rgba(255, 255, 255, 0.45);
     outline-offset: 2px;

@@ -35,15 +35,14 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
   (`/preview/<id>/index.html`) dengan MIME type yang benar.
 - **Koneksi model tanpa setup** — sekali buka, mode gratis sudah aktif dan
   semua agent bisa dipakai tanpa login. Halaman koneksi hanya menampilkan badge
-  hijau "Siap Digunakan (Mode Gratis Aktif)" plus dua tombol login satu klik
-  (Google, OpenRouter). Base URL, nama model, dan formulir API key tidak lagi
-  tampil di layar utama; kolom API key hanya muncul di dalam panel opsional
+  hijau "Siap Digunakan (Mode Gratis Aktif)" plus tombol hubungkan akun
+  OpenRouter. Base URL, nama model, dan formulir API key tidak lagi
   "Punya API Key sendiri? Tempel di sini". Jenis kunci dikenali otomatis
   (`sk-or-…` OpenRouter, `AIza…` Gemini, `nvapi-…` NVIDIA) lalu diuji sebelum
   disimpan ke `.exflow/config.json` (hanya ditampilkan tersamar).
-- **Exelyn Research** — mode chat default: tanya jawab teknis dengan pencarian
-  web dan daftar sumber asli di bawah jawaban. Rute gratis dicoba berurutan
-  (OpenCode Zen → rute cadangan), dan bila semua penyedia gratis sedang penuh
+- **Exelyn Research** — mode chat default: tanya jawab teknis dengan kunci
+  NVIDIA yang tersimpan khusus untuk mode ini (kunci `nvapi-…` tidak pernah
+  dipakai mode agen). Bila kunci belum ada, rute gratis dicoba berurutan dan
   aplikasi menampilkan pesan kuota, bukan jawaban palsu.
 - **Kelas** — akademi 7 modul bergaya kursus interaktif: konsep, diagram,
   perbandingan prompt kurang tepat vs terstruktur (dengan syntax highlighting),
@@ -58,7 +57,7 @@ Engine memilih rute model secara otomatis:
 
 | Urutan | Rute | Syarat |
 | --- | --- | --- |
-| 1 | Akun yang login (OpenRouter OAuth / kunci sendiri) | pengguna menekan tombol login |
+| 1 | Kunci sendiri (OpenRouter/Gemini/NVIDIA) | kunci diuji lalu disimpan |
 | 2 | Mode gratis bawaan (`EXFLOW_FREE_BASE`, default OpenCode Zen) | tanpa syarat |
 | 3 | Rute gratis cadangan (`EXFLOW_FREE_FALLBACKS`) | tanpa syarat |
 
@@ -68,13 +67,13 @@ yang tidak relevan dibuang; kalau tidak ada yang lolos, jawaban tampil tanpa
 bagian sumber.
 
 Salin `.env.example` menjadi `.env` di folder kerja engine. Isi yang opsional:
-`NVIDIA_API_KEY` (riset kualitas tinggi), `TAVILY_API_KEY` (pencarian paling
-stabil), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (mengaktifkan tombol Google).
+`NVIDIA_API_KEY` (khusus mode Exelyn Research), `TAVILY_API_KEY` (pencarian
+paling stabil), `EXFLOW_FREE_BASE` dan `EXFLOW_FREE_FALLBACKS` (rute gratis).
 
-Login memakai OAuth PKCE di browser sistem. Daftarkan redirect URI
-`http://127.0.0.1:12001/api/auth/callback` pada klien OAuth Google/OpenRouter,
-lalu kembali ke aplikasi — sesi terdeteksi otomatis lewat polling
-`/api/auth/session`.
+Kunci yang ditempel di aplikasi disimpan ke `.exflow/config.json` dengan izin
+`600`. Login OpenRouter memakai OAuth PKCE di browser sistem; daftarkan redirect
+URI `http://127.0.0.1:12001/api/auth/callback`, lalu sesi terdeteksi otomatis
+lewat polling `/api/auth/session`.
 
 ## Menjalankan (pengembangan)
 
@@ -87,13 +86,32 @@ Buka `http://localhost:12000`. Tab: `?tab=proyek`, `?tab=agent`.
 
 ## Membangun APK
 
+APK dibangun di GitHub Actions (`.github/workflows/android.yml`, tombol *Run
+workflow* atau setiap push ke `master`) dan hasilnya diunduh dari tab
+**Actions → exflow-apk**.
+
+Alur lokal yang sama:
+
 ```bash
-bash scripts/build-lyn.sh                 # build/exflow-server untuk host
+bash scripts/build-lyn.sh                     # compiler lyn + build/exflow-server (host)
 export ANDROID_NDK_HOME=/path/to/ndk
-bash scripts/build-android-engine.sh      # sidecar per ABI + patch cleartext loopback
-npx tauri android init                    # sekali saja
-npx tauri android build
+bash scripts/build-curl-android.sh arm64-v8a  # libcurl + mbedTLS statis untuk sidecar
+bash scripts/build-curl-android.sh x86_64
+bash scripts/build-android-engine.sh          # sidecar per ABI + patch cleartext loopback
+npx tauri android init                        # sekali saja
+npx tauri android build --apk
 ```
+
+Engine butuh HTTPS untuk memanggil penyedia model, sedangkan NDK tidak membawa
+TLS. Karena itu `scripts/build-curl-android.sh` membangun libcurl + mbedTLS
+statis, dan `scripts/android-cc-shim.py` membuang `-I /usr/include/x86_64-linux-gnu`
+yang selalu ditambahkan Lyn saat mengompilasi runtime-nya (jalur header glibc
+host itu merusak build Android).
+
+Penandatanganan APK memakai empat secret repositori: `ANDROID_KEYSTORE_BASE64`
+(PKCS12/JKS dalam base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`. Tanpa keempatnya workflow tetap jalan tetapi menghasilkan
+APK debug.
 
 `scripts/patch-android-cleartext.sh` mengizinkan cleartext hanya karena WebView
 menghubungi engine di `127.0.0.1:12001`.
