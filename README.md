@@ -6,6 +6,17 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
+Versi terbaru: **0.2.0** (versionCode 3).
+
+```bash
+# pasang APK rilis terbaru
+gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
+adb install -r exflow-v0.2.0.apk
+```
+
+Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
+dipasang menimpa versi sebelumnya tanpa menghapus data proyek.
+
 ## Arsitektur
 
 ```
@@ -33,6 +44,20 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
   OpenAI-compatible yang kamu isi sendiri. Agen membalas dengan blok
   `<tool name="write_file" path="…">…</tool>`; engine menulis file itu ke disk,
   mengirim hasilnya balik ke model, lalu mengulang sampai selesai (maks. 5 langkah).
+- **Dokumen** — minta PDF, Excel (XLSX), Word (DOCX), atau CSV di chat dan agen
+  membalas dengan blok `exflow-doc`; aplikasi merender kartu berkas dengan tabel
+  isi dan tombol unduh. Berkas dibuat di perangkat (jsPDF, SheetJS, docx), tidak
+  dikirim ke server mana pun. Standar tata letak dan bahasanya ada di
+  `src/skills/enterpriseDocs.ts` dan disalin ke prompt engine oleh
+  `scripts/sync-doc-skill.py`.
+- **Invoice dan penawaran** — tombol **Buat Penawaran / Invoice PDF** pada kartu
+  proyek: nomor otomatis `QUO-YYYYMM-XXX` atau `INV-YYYYMM-XXX`, item dengan
+  jumlah dan harga, PPN, catatan pembayaran, pratinjau PDF asli, lalu simpan ke
+  folder Unduhan perangkat.
+- **Undo versi** — engine menyalin folder proyek ke `.exflow/snapshots/<id>/`
+  sebelum setiap permintaan ke agen, maksimal sepuluh versi. Tombol **Undo** di
+  header agen memulihkan versi mana pun; pemulihan menyimpan salinan dulu
+  sehingga langkah itu sendiri bisa dibatalkan.
 - **Live Preview** — iframe memuat `index.html` asli dari engine
   (`/preview/<id>/index.html`) dengan MIME type yang benar.
 - **Koneksi model tanpa setup** — sekali buka, mode gratis sudah aktif dan
@@ -138,6 +163,9 @@ menghubungi engine di `127.0.0.1:12001`.
 | GET | `/api/projects/:id/tree` | struktur folder |
 | GET/PUT | `/api/projects/:id/file` | baca / tulis satu file |
 | GET | `/api/projects/:id/files` | semua file (untuk ekspor ZIP) |
+| GET | `/api/projects/:id/snapshots` | daftar versi tersimpan (maks. 10) |
+| POST | `/api/projects/:id/snapshot` | buat checkpoint manual |
+| POST | `/api/projects/:id/snapshot/restore` | pulihkan versi `{snapshot}` |
 | GET/POST | `/api/settings` | baca / simpan konfigurasi provider |
 | POST | `/api/settings/test` | uji kunci dengan satu completion kecil |
 | POST | `/api/settings/key` | simpan kunci baru, deteksi jenis, uji, lalu aktifkan |

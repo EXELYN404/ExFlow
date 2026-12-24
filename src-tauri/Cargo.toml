@@ -1,6 +1,6 @@
 [package]
 name = "exflow"
-version = "0.1.1"
+version = "0.2.0"
 description = "ExFlow — Mobile AI Agency & Vibe Coding Workspace"
 authors = ["Exelyn Research"]
 edition = "2021"
