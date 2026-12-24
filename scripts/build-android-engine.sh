@@ -35,5 +35,5 @@ build_abi() {
 build_abi aarch64-linux-android arm64-v8a aarch64-linux-android24-clang
 build_abi x86_64-linux-android x86_64 x86_64-linux-android24-clang
 
-bash scripts/patch-android-cleartext.sh
-echo "Now run: npx tauri android build"
+# Manifest and Gradle patches run after `tauri android init` (see .github/workflows/android.yml).
+echo "engine binaries ready for jniLibs staging"
