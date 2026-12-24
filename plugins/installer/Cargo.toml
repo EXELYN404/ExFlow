@@ -1,0 +1,19 @@
+[package]
+name = "tauri-plugin-installer"
+version = "0.1.0"
+description = "Installs a downloaded APK inside the running Android app"
+authors = ["Exelyn Research"]
+edition = "2021"
+rust-version = "1.77"
+links = "tauri-plugin-installer"
+
+[lib]
+name = "tauri_plugin_installer"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+serde = { version = "1", features = ["derive"] }

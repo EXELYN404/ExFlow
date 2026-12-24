@@ -496,6 +496,128 @@ fn progress_json(ids: List<Json>) -> str {
     return body + "]}"
 }
 
+// ------------------------------------------------------------- updates ---
+const UPDATE_FEED_DEFAULT: str = "https://api.github.com/repos/EXELYN404/ExFlow/releases/latest"
+
+fn update_feed() -> str {
+    let from_env = io.env("EXFLOW_UPDATE_FEED").unwrap_or("").trim()
+    if from_env.len() > 0 { return from_env }
+    let from_conf = jstr(load_conf(), "update_feed").trim()
+    if from_conf.len() > 0 { return from_conf }
+    return UPDATE_FEED_DEFAULT
+}
+
+fn clean_ver(v: str) -> str {
+    let text = v.trim()
+    if text.starts_with("v") || text.starts_with("V") { return text.slice(1, text.len()) }
+    return text
+}
+
+fn ver_num(v: str) -> int {
+    let mut text = v.trim().lower()
+    if text.starts_with("v") { text = text.slice(1, text.len()) }
+    let parts = text.split(".")
+    let mut out = 0
+    for i in 0..3 {
+        let mut part = ""
+        if i < parts.len() { part = parts[i] }
+        let mut digits = ""
+        for j in 0..part.len() {
+            let c = part.slice(j, j + 1)
+            if c >= "0" && c <= "9" { digits = digits + c } else { break }
+        }
+        let mut n = 0
+        if digits.len() > 0 { n = digits.to_int() }
+        out = out * 1000 + n
+    }
+    return out
+}
+
+/// Accepts either a GitHub release payload or a self-hosted manifest.
+fn update_release(body: str) -> Json {
+    let parsed = json.parse_or(body, json.object())
+    let mut version = clean_ver(jstr(parsed, "tag_name"))
+    let mut notes = jstr(parsed, "body")
+    let mut published = jstr(parsed, "published_at")
+    let mut url = ""
+    let mut size = 0
+    for asset in json.get_list(parsed, "assets") {
+        let name = jstr(asset, "name").lower()
+        if name.ends_with(".apk") {
+            url = jstr(asset, "browser_download_url")
+            size = jint(asset, "size")
+            break
+        }
+    }
+    if version.len() == 0 {
+        version = clean_ver(jstr(parsed, "version"))
+        notes = jstr(parsed, "notes")
+        published = jstr(parsed, "published_at")
+        url = jstr(parsed, "url")
+        size = jint(parsed, "size")
+    }
+    let o = json.object()
+    json.set_str(o, "version", version)
+    json.set_str(o, "notes", notes)
+    json.set_str(o, "published_at", published)
+    json.set_str(o, "url", url)
+    json.set_int(o, "size", size)
+    json.set_str(o, "sha256", jstr(parsed, "sha256"))
+    return o
+}
+
+fn h_update_check(req: Request) -> Response {
+    let fallback = io.env("EXFLOW_APP_VERSION").unwrap_or("0.0.0")
+    let current = req.query("current").unwrap_or(fallback).trim()
+    let feed = update_feed()
+    let headers: Map<str, str> = map()
+    headers.set("Accept", "application/vnd.github+json, application/json")
+    headers.set("User-Agent", "ExFlow/" + current)
+
+    let o = json.object()
+    json.set_str(o, "current", current)
+    json.set_str(o, "feed", feed)
+    match http.get(feed, headers) {
+        ok(r) => {
+            if r.status() != 200 {
+                json.set_bool(o, "ok", false)
+                json.set_bool(o, "available", false)
+                if r.status() == 404 {
+                    json.set_str(o, "message", "Belum ada rilis pembaruan yang dipublikasikan")
+                } else if r.status() == 403 {
+                    json.set_str(o, "message", "Server pembaruan sedang membatasi permintaan. Coba lagi nanti.")
+                } else {
+                    json.set_str(o, "message", "Server pembaruan menolak permintaan (HTTP " + r.status().to_str() + ")")
+                }
+                return http.json(200, json.encode(o))
+            }
+            let rel = update_release(r.text())
+            let latest = jstr(rel, "version")
+            if latest.len() == 0 {
+                json.set_bool(o, "ok", false)
+                json.set_bool(o, "available", false)
+                json.set_str(o, "message", "Rilis terbaru tidak memuat berkas APK")
+                return http.json(200, json.encode(o))
+            }
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "latest", latest)
+            json.set_bool(o, "available", ver_num(latest) > ver_num(current))
+            json.set_str(o, "notes", jstr(rel, "notes"))
+            json.set_str(o, "url", jstr(rel, "url"))
+            json.set_int(o, "size", jint(rel, "size"))
+            json.set_str(o, "sha256", jstr(rel, "sha256"))
+            json.set_str(o, "published_at", jstr(rel, "published_at"))
+            return http.json(200, json.encode(o))
+        },
+        err(e) => {
+            json.set_bool(o, "ok", false)
+            json.set_bool(o, "available", false)
+            json.set_str(o, "message", "Tidak bisa menghubungi server pembaruan. Periksa koneksi internet.")
+            return http.json(200, json.encode(o))
+        }
+    }
+}
+
 fn h_progress_get(req: Request) -> Response {
     let mut raw = ""
     match fs.read(PROGRESS_FILE) {
@@ -2402,6 +2524,7 @@ fn main() -> int {
     srv.get("/api/agents", h_agents)
     srv.post("/api/agents/:agent/key", h_agent_key)
     srv.post("/api/agents/:agent/clear", h_agent_clear)
+    srv.get("/api/update/check", h_update_check)
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)
     srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })

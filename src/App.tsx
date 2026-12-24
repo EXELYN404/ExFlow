@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react';
-import { FolderKanban, GraduationCap, Info, Package, Wand2 } from 'lucide-react';
+import { ArrowUpRight, FolderKanban, GraduationCap, Info, Package, RefreshCw, Wand2 } from 'lucide-react';
 import { ExFlowProvider, useExFlow } from './lib/store';
 import { KelasPage } from './pages/KelasPage';
 import { ProjekPage } from './pages/ProjekPage';
 import { AgentPage } from './pages/AgentPage';
 import { BrandMark } from './components/Logos';
 import { Sheet, Toast } from './components/Ui';
+import { UpdateDialog } from './components/UpdateSheet';
+import {
+  appVersion,
+  canSelfUpdate,
+  checkForUpdate,
+  dismissUpdate,
+  isDismissed,
+  type UpdateInfo,
+} from './lib/update';
 
 type Tab = 'kelas' | 'proyek' | 'agent';
 
@@ -71,7 +80,40 @@ function Shell() {
     return query === 'proyek' || query === 'agent' ? query : 'kelas';
   });
   const [about, setAbout] = useState(false);
+  const [version, setVersion] = useState('');
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
   const wide = useWide();
+
+  useEffect(() => {
+    appVersion().then(setVersion).catch(() => setVersion(''));
+  }, []);
+
+  const runCheck = async (quiet: boolean) => {
+    if (!quiet) setChecking(true);
+    try {
+      const result = await checkForUpdate();
+      setUpdate(result);
+      if (result.available && (!quiet || !isDismissed(result.latest))) setUpdateOpen(true);
+    } catch (cause) {
+      if (!quiet) {
+        setUpdate({
+          ok: false,
+          available: false,
+          current: version,
+          message: cause instanceof Error ? cause.message : 'Gagal memeriksa pembaruan',
+        });
+      }
+    } finally {
+      if (!quiet) setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void runCheck(true), 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -94,9 +136,12 @@ function Shell() {
           <button
             type="button"
             onClick={() => setAbout(true)}
-            className="grid h-8 w-8 place-items-center rounded-full bg-elevated text-muted transition active:scale-95"
-            aria-label="Tentang ExFlow"
+            className="relative grid h-8 w-8 place-items-center rounded-full bg-elevated text-muted transition active:scale-95"
+            aria-label="Pengaturan ExFlow"
           >
+            {update?.available && (
+              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-success" />
+            )}
             <Info size={14} />
           </button>
         </div>
@@ -141,10 +186,59 @@ function Shell() {
       <Sheet
         open={about}
         onClose={() => setAbout(false)}
-        title="Tentang ExFlow"
-        subtitle="Satu sumber UI, engine native Lyn, host Rust."
+        title="Pengaturan"
+        subtitle="Pembaruan aplikasi, versi, dan mesin ExFlow."
       >
         <div className="space-y-2">
+          <div className="rounded-[16px] bg-surface shadow-card p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-silver">Versi aplikasi</p>
+                <p className="mt-1 text-[15px] font-semibold leading-none text-ink">
+                  {version ? `v${version}` : '—'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void runCheck(false)}
+                disabled={checking}
+                className="flex items-center gap-1.5 rounded-full bg-elevated px-3 py-2 text-[11.5px] font-medium text-ink transition active:scale-95 disabled:opacity-60"
+              >
+                <RefreshCw size={12} className={checking ? 'animate-spin' : ''} />
+                {checking ? 'Memeriksa…' : 'Periksa'}
+              </button>
+            </div>
+
+            {update?.available ? (
+              <button
+                type="button"
+                onClick={() => setUpdateOpen(true)}
+                className="mt-3 flex w-full items-center gap-3 rounded-[14px] bg-elevated px-3 py-2.5 text-left transition active:scale-[0.99]"
+              >
+                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-ink text-canvas">
+                  <ArrowUpRight size={14} strokeWidth={2.6} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12px] font-semibold text-ink">
+                    Pembaruan {update.latest} tersedia
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-muted">
+                    Pasang di dalam aplikasi, data tetap aman.
+                  </span>
+                </span>
+              </button>
+            ) : (
+              <p className="mt-2.5 text-[11px] leading-relaxed text-muted">
+                {update?.message
+                  ? update.message
+                  : update?.ok
+                    ? canSelfUpdate()
+                      ? 'Kamu memakai versi terbaru.'
+                      : 'Kamu memakai versi terbaru. Pembaruan dipasang di dalam APK Android.'
+                    : 'Periksa apakah ada rilis ExFlow terbaru.'}
+              </p>
+            )}
+          </div>
           <div className="rounded-[16px] bg-surface shadow-card p-3">
             <p className="text-[11px] font-semibold text-ink">UI</p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
@@ -176,6 +270,16 @@ function Shell() {
           </div>
         </div>
       </Sheet>
+
+      <UpdateDialog
+        open={updateOpen}
+        info={update}
+        onClose={() => setUpdateOpen(false)}
+        onLater={() => {
+          dismissUpdate(update?.latest);
+          setUpdateOpen(false);
+        }}
+      />
     </div>
   );
 }

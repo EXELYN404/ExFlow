@@ -94,11 +94,56 @@ fn save_export(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, S
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Downloads the update APK into the app cache so the system installer can read it.
+#[tauri::command]
+async fn download_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
+    use futures_util::StreamExt;
+    use tauri::Emitter;
+
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .collect();
+    let file_name = if safe.ends_with(".apk") { safe } else { format!("{safe}.apk") };
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(file_name);
+
+    let client = reqwest::Client::builder()
+        .user_agent("ExFlow-Updater")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Unduhan ditolak server (HTTP {})", res.status()));
+    }
+    let total = res.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut received: u64 = 0;
+    let mut stream = res.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        received += chunk.len() as u64;
+        let _ = app.emit(
+            "update:progress",
+            serde_json::json!({ "received": received, "total": total }),
+        );
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_installer::init())
         .manage(EngineState {
             child: Mutex::new(None),
         })
@@ -106,7 +151,9 @@ pub fn run() {
             lyn_request,
             engine_ready,
             start_engine,
-            save_export
+            save_export,
+            download_update,
+            app_version
         ])
         .setup(|app| {
             if engine_up() {

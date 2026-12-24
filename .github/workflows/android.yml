@@ -15,6 +15,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -69,6 +71,9 @@ jobs:
       - name: Allow loopback cleartext for the engine
         run: bash scripts/patch-android-cleartext.sh
 
+      - name: Wire in-app updater (installer plugin + provider)
+        run: bash scripts/patch-android-updater.sh
+
       - name: Build APK
         run: npx tauri android build --apk --target aarch64
 
@@ -86,7 +91,7 @@ jobs:
           if [ -z "$APK" ]; then
             echo "no release apk produced"; find src-tauri/gen/android/app/build/outputs -name '*.apk'; exit 1
           fi
-          OUT="ExFlow-${{ github.run_number }}.apk"
+          OUT="ExFlow-$(node -p "require('./package.json').version").apk"
           if [ -n "${KEYSTORE_BASE64:-}" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
             "$BT/zipalign" -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
@@ -103,6 +108,28 @@ jobs:
             cp "$DEBUG_APK" "$OUT"
           fi
           sha256sum "$OUT" | tee "$OUT.sha256"
+
+      - name: Publish release for in-app updates
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v$VERSION"
+          APK="ExFlow-$VERSION.apk"
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            echo "Pembaruan ExFlow $VERSION dipasang langsung dari dalam aplikasi (Pengaturan → Periksa)."
+            echo
+            git log --no-merges --pretty='- %s' -12
+          } > "$NOTES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "ExFlow $VERSION" --notes-file "$NOTES" --latest
+          else
+            gh release create "$TAG" --title "ExFlow $VERSION" --notes-file "$NOTES" --latest
+          fi
+          gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
 
       - uses: actions/upload-artifact@v4
         with:
