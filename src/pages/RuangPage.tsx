@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, isTauri } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
@@ -652,7 +652,9 @@ export function RuangPage() {
   useEffect(() => {
     if (right !== 'preview' || !data?.room.project_id) return;
     let cancelled = false;
-    const base = `/preview/${data.room.project_id}/index.html`;
+    const origin = isTauri ? 'http://127.0.0.1:12001' : '';
+    const base = `${origin}/preview/${data.room.project_id}/index.html`;
+    const baseTag = `<base href="${origin}/preview/${data.room.project_id}/">`;
     void fetch(base)
       .then((res) => res.text())
       .then((html) => {
@@ -668,7 +670,8 @@ export function RuangPage() {
   console.error = function () { send('console', Array.prototype.join.call(arguments, ' ')); original.apply(console, arguments); };
 })();
 </script>`;
-        setPreviewDoc(html.includes('</head>') ? html.replace('</head>', reporter + '</head>') : reporter + html);
+        const injected = baseTag + reporter;
+        setPreviewDoc(html.includes('</head>') ? html.replace('</head>', injected + '</head>') : injected + html);
       })
       .catch(() => undefined);
     return () => {

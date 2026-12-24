@@ -44,10 +44,10 @@ const formatCode = (raw) => {
 const today = () => new Date().toISOString().slice(0, 10);
 
 const PROVIDERS = [
-  { id: 'gemini', key: 'GEMINI_API_KEY', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.0-flash' },
-  { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'meta/llama-3.3-70b-instruct' },
-  { id: 'openrouter', key: 'OPENROUTER_API_KEY', endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'meta-llama/llama-3.3-70b-instruct:free' },
-  { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', model: 'llama-3.3-70b-versatile' },
+  { id: 'gemini', key: 'GEMINI_API_KEY', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', models: ['gemini-2.0-flash', 'gemini-1.5-flash'] },
+  { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', models: ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.3-nemotron-super-49b-v1'] },
+  { id: 'openrouter', key: 'OPENROUTER_API_KEY', endpoint: 'https://openrouter.ai/api/v1/chat/completions', models: ['meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-r1:free', 'google/gemma-3-27b-it:free'] },
+  { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] },
 ];
 
 async function quota(env, token, bucket, limit) {
@@ -80,26 +80,29 @@ async function agentProxy(request, env) {
   for (const provider of PROVIDERS) {
     const key = env[provider.key];
     if (!key) continue;
-    try {
-      const res = await fetch(provider.endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: body.model || provider.model, messages, temperature: 0.3, max_tokens: 1024 }),
-      });
-      if (!res.ok) {
-        errors.push(`${provider.id}:${res.status}`);
-        continue;
+    const models = body.model ? [body.model] : provider.models;
+    for (const model of models) {
+      try {
+        const res = await fetch(provider.endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 1024 }),
+        });
+        if (!res.ok) {
+          errors.push(`${provider.id}/${model}:${res.status}`);
+          continue;
+        }
+        const data = await res.json();
+        const answer = data?.choices?.[0]?.message?.content ?? '';
+        if (!answer) {
+          errors.push(`${provider.id}/${model}:empty`);
+          continue;
+        }
+        await bump(env, token, q.key);
+        return json({ ok: true, answer, provider: provider.id, model, remaining: q.left - 1 });
+      } catch (error) {
+        errors.push(`${provider.id}/${model}:network`);
       }
-      const data = await res.json();
-      const answer = data?.choices?.[0]?.message?.content ?? '';
-      if (!answer) {
-        errors.push(`${provider.id}:empty`);
-        continue;
-      }
-      await bump(env, token, q.key);
-      return json({ ok: true, answer, provider: provider.id, remaining: q.left - 1 });
-    } catch (error) {
-      errors.push(`${provider.id}:network`);
     }
   }
   return json({ ok: false, error: 'no_provider', message: 'Semua provider sedang sibuk', detail: errors }, 503);

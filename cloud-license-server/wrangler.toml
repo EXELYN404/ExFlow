@@ -6,7 +6,7 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "exflow-license"
-database_id = "local-dev-db"
+database_id = "5496c6e0-def6-4196-abfb-b1ea278aaba2"
 
 [vars]
 # Public URL of this worker, used by the /admin page to call itself.
