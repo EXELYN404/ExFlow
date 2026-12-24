@@ -12,6 +12,8 @@
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    /* Android WebView paints its own blue focus ring; keep every ring monochrome. */
+    -webkit-focus-ring-color: rgba(255, 255, 255, 0.15);
   }
 
   body {
@@ -69,7 +71,14 @@
 
   :focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.15);
+  }
+
+  a,
+  a:focus,
+  a:active {
+    outline: none;
+    -webkit-focus-ring-color: transparent;
   }
 
   /* Text fields show focus through their fill, never an outline box. */

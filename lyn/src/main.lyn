@@ -1862,6 +1862,185 @@ fn h_agent_key(req: Request) -> Response {
     return ok_json(json.encode(o))
 }
 
+// ---------------------------------------------------- agent login flow ---
+// Each agent can authenticate two ways:
+//   * OAuth loopback (RFC 8252) when <AGENT>_CLIENT_ID / _AUTHORIZE_URL / _TOKEN_URL
+//     are configured for that provider;
+//   * official login page otherwise, where the provider hands out an API key.
+fn agent_login_env(agent: str, suffix: str) -> str {
+    if agent == "kilo" { return io.env("KILO_" + suffix).unwrap_or("").trim() }
+    if agent == "opencode" { return io.env("OPENCODE_" + suffix).unwrap_or("").trim() }
+    if agent == "openhands" { return io.env("OPENHANDS_" + suffix).unwrap_or("").trim() }
+    return ""
+}
+
+fn agent_login_page(agent: str) -> str {
+    let custom = agent_login_env(agent, "LOGIN_URL")
+    if custom.len() > 0 { return custom }
+    if agent == "kilo" { return "https://app.kilo.ai/users/sign_in" }
+    if agent == "opencode" { return "https://opencode.ai/console/login" }
+    return "https://app.all-hands.dev/login"
+}
+
+fn agent_oauth_ready(agent: str) -> bool {
+    return agent_login_env(agent, "CLIENT_ID").len() > 0 && agent_login_env(agent, "AUTHORIZE_URL").len() > 0 && agent_login_env(agent, "TOKEN_URL").len() > 0
+}
+
+fn agent_account_label(agent: str, c: Json) -> str {
+    let saved = jstr(c, "agent_" + agent + "_account").trim()
+    if saved.len() > 0 { return saved }
+    return agent_label(agent)
+}
+
+fn agent_session_json(agent: str) -> Json {
+    let c = load_conf()
+    let own = jstr(c, "agent_" + agent + "_api_key").trim()
+    let started = jint(c, "agent_" + agent + "_login_at")
+    let o = json.object()
+    json.set_str(o, "agent", agent)
+    json.set_str(o, "name", agent_label(agent))
+    json.set_bool(o, "connected", own.len() > 0)
+    json.set_bool(o, "own_key", own.len() > 0)
+    json.set_bool(o, "pending", started > 0 && time.now_ms() - started < 600000)
+    json.set_bool(o, "oauth", agent_oauth_ready(agent))
+    json.set_str(o, "login_url", agent_login_page(agent))
+    json.set_str(o, "provider", jstr(c, "agent_" + agent + "_provider"))
+    json.set_str(o, "model", jstr(c, "agent_" + agent + "_model"))
+    json.set_str(o, "key_masked", mask_key(own))
+    json.set_str(o, "account", agent_account_label(agent, c))
+    json.set_str(o, "account_email", jstr(c, "agent_" + agent + "_account_email"))
+    json.set_str(o, "login_mode", if agent_oauth_ready(agent) { "oauth" } else { "page" })
+    return o
+}
+
+fn h_agent_session(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("").trim()
+    if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
+    return ok_json(json.encode(agent_session_json(agent)))
+}
+
+fn h_agent_login(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("").trim()
+    if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
+    let mut c = load_conf()
+    json.set_int(c, "agent_" + agent + "_login_at", time.now_ms())
+    let o = json.object()
+    json.set_str(o, "agent", agent)
+    if agent_oauth_ready(agent) {
+        let verifier = crypto.random_hex(32)
+        let challenge = b64url_hex(crypto.sha256(verifier))
+        let state = crypto.random_hex(16)
+        json.set_str(c, "agent_" + agent + "_oauth_state", state)
+        json.set_str(c, "agent_" + agent + "_oauth_verifier", verifier)
+        if !save_conf(c) { return fail(500, "save_failed", "Gagal menyiapkan login") }
+        let cb = callback_base() + "/oauth/agent/" + agent + "/callback"
+        let mut url = agent_login_env(agent, "AUTHORIZE_URL") + "?client_id=" + url_encode(agent_login_env(agent, "CLIENT_ID")) + "&redirect_uri=" + url_encode(cb) + "&response_type=code&state=" + state + "&code_challenge=" + challenge + "&code_challenge_method=S256"
+        let scope = agent_login_env(agent, "SCOPE")
+        if scope.len() > 0 { url = url + "&scope=" + url_encode(scope) }
+        json.set_str(o, "mode", "oauth")
+        json.set_str(o, "url", url)
+        json.set_str(o, "message", "Selesaikan login di browser. Aplikasi mendeteksi sesi otomatis.")
+        return ok_json(json.encode(o))
+    }
+    if !save_conf(c) { return fail(500, "save_failed", "Gagal menyiapkan login") }
+    json.set_str(o, "mode", "page")
+    json.set_str(o, "url", agent_login_page(agent))
+    json.set_str(o, "message", agent_label(agent) + " belum membuka OAuth untuk aplikasi pihak ketiga. Masuk di halaman resmi, lalu tempel API key di bagian bawah.")
+    return ok_json(json.encode(o))
+}
+
+fn agent_oauth_account(agent: str, key: str) -> str {
+    let url = agent_login_env(agent, "ACCOUNT_URL")
+    if url.len() == 0 { return "" }
+    let headers: Map<str, str> = map()
+    headers.set("Authorization", "Bearer " + key)
+    headers.set("Accept", "application/json")
+    match http.get(url, headers) {
+        ok(r) => {
+            if r.status() != 200 { return "" }
+            let info = json.parse_or(r.text(), json.object())
+            for field in ["name", "login", "username", "email"] {
+                let value = jstr(info, field).trim()
+                if value.len() > 0 { return value }
+            }
+            let nested = json.get_str(info, "user.name").unwrap_or("")
+            if nested.len() > 0 { return nested }
+            let mail = json.get_str(info, "user.email").unwrap_or("")
+            if mail.len() > 0 { return mail }
+        },
+        err(e) => { }
+    }
+    return ""
+}
+
+fn h_agent_oauth_callback(req: Request) -> Response {
+    let agent = req.param("agent").unwrap_or("")
+    if !valid_agent_id(agent) { return http.html(404, oauth_page("Tidak dikenal", "Agen tidak dikenal.")) }
+    let code = req.query("code").unwrap_or("")
+    let state = req.query("state").unwrap_or("")
+    let mut c = load_conf()
+    if state.len() == 0 || state != jstr(c, "agent_" + agent + "_oauth_state") {
+        return http.html(400, oauth_page("Login gagal", "State tidak cocok. Ulangi login dari aplikasi ExFlow."))
+    }
+    if code.len() == 0 {
+        return http.html(400, oauth_page("Login gagal", agent_label(agent) + " tidak mengirim kode. Coba ulangi."))
+    }
+    let cb = callback_base() + "/oauth/agent/" + agent + "/callback"
+    let mut form = "grant_type=authorization_code&code=" + url_encode(code) + "&client_id=" + url_encode(agent_login_env(agent, "CLIENT_ID")) + "&redirect_uri=" + url_encode(cb) + "&code_verifier=" + url_encode(jstr(c, "agent_" + agent + "_oauth_verifier"))
+    let secret = agent_login_env(agent, "CLIENT_SECRET")
+    if secret.len() > 0 { form = form + "&client_secret=" + url_encode(secret) }
+    let headers: Map<str, str> = map()
+    headers.set("Content-Type", "application/x-www-form-urlencoded")
+    headers.set("Accept", "application/json")
+    match http.post(agent_login_env(agent, "TOKEN_URL"), form, headers) {
+        ok(r) => {
+            if r.status() != 200 {
+                return http.html(400, oauth_page("Login gagal", agent_label(agent) + " menolak kode (" + r.status().to_str() + ")."))
+            }
+            let parsed = json.parse_or(r.text(), json.object())
+            let mut key = jstr(parsed, "api_key").trim()
+            if key.len() == 0 { key = jstr(parsed, "access_token").trim() }
+            if key.len() == 0 { key = jstr(parsed, "key").trim() }
+            if key.len() == 0 {
+                return http.html(400, oauth_page("Login gagal", agent_label(agent) + " tidak mengirim kunci akses."))
+            }
+            let provider = detect_provider(key)
+            let mut base = agent_login_env(agent, "API_BASE")
+            if base.len() == 0 { base = provider_base(provider) }
+            if base.len() == 0 { base = agent_login_env(agent, "TOKEN_URL").replace("/token", "/v1") }
+            let probe = load_conf()
+            json.set_str(probe, "api_key", key)
+            json.set_str(probe, "provider", provider)
+            json.set_str(probe, "base_url", base)
+            json.set_str(probe, "model", "")
+            let model = model_for(probe)
+            let msgs = json.list()
+            json.push(msgs, chat_msg("user", "ping"))
+            let res = call_chat(base, key, model, msgs, 8)
+            if !jbool(res, "ok") {
+                let mut brief = jstr(res, "error").replace("\n", " ").trim()
+                if brief.len() > 160 { brief = brief.slice(0, 160) + "…" }
+                return http.html(400, oauth_page("Kunci ditolak", agent_label(agent) + " memberi akses yang belum bisa dipakai agen: " + brief))
+            }
+            let account = agent_oauth_account(agent, key)
+            json.set_str(c, "agent_" + agent + "_api_key", key)
+            json.set_str(c, "agent_" + agent + "_provider", provider)
+            json.set_str(c, "agent_" + agent + "_base_url", base)
+            json.set_str(c, "agent_" + agent + "_model", jstr(res, "model"))
+            json.set_str(c, "agent_" + agent + "_account", if account.len() > 0 { account } else { agent_label(agent) })
+            json.set_str(c, "agent_" + agent + "_oauth_state", "")
+            json.set_str(c, "agent_" + agent + "_oauth_verifier", "")
+            json.set_int(c, "agent_" + agent + "_login_at", 0)
+            if !save_conf(c) {
+                return http.html(500, oauth_page("Gagal menyimpan", "Kunci diterima tetapi konfigurasi gagal disimpan."))
+            }
+            let who = if account.len() > 0 { account } else { agent_label(agent) }
+            return http.html(200, oauth_page("Terhubung", "Terhubung sebagai " + who + ". Kembali ke aplikasi ExFlow; halaman ini bisa ditutup."))
+        },
+        err(e) => return http.html(502, oauth_page("Login gagal", "Tidak bisa menghubungi " + agent_label(agent) + ": " + e))
+    }
+}
+
 fn h_agent_clear(req: Request) -> Response {
     let agent = req.param("agent").unwrap_or("").trim()
     if !valid_agent_id(agent) { return fail(400, "bad_agent", "Agen tidak dikenal") }
@@ -1870,6 +2049,11 @@ fn h_agent_clear(req: Request) -> Response {
     json.set_str(c, "agent_" + agent + "_provider", "")
     json.set_str(c, "agent_" + agent + "_base_url", "")
     json.set_str(c, "agent_" + agent + "_model", "")
+    json.set_str(c, "agent_" + agent + "_account", "")
+    json.set_str(c, "agent_" + agent + "_account_email", "")
+    json.set_str(c, "agent_" + agent + "_oauth_state", "")
+    json.set_str(c, "agent_" + agent + "_oauth_verifier", "")
+    json.set_int(c, "agent_" + agent + "_login_at", 0)
     if !save_conf(c) { return fail(500, "save_failed", "Gagal memutus kunci agen") }
     let out = json.object()
     json.set_bool(out, "ok", true)
@@ -2524,6 +2708,9 @@ fn main() -> int {
     srv.get("/api/agents", h_agents)
     srv.post("/api/agents/:agent/key", h_agent_key)
     srv.post("/api/agents/:agent/clear", h_agent_clear)
+    srv.get("/api/agents/:agent/session", h_agent_session)
+    srv.post("/api/agents/:agent/login", h_agent_login)
+    srv.get("/oauth/agent/:agent/callback", h_agent_oauth_callback)
     srv.get("/api/update/check", h_update_check)
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)

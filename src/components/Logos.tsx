@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import kiloCode from '../assets/logos/kilo-code.svg';
 import opencodeLogo from '../assets/logos/opencode.svg';
+import opencodeMark from '../assets/logos/opencode-mark.svg';
 import openHandsLogo from '../assets/logos/openhands.svg';
 import googleLogo from '../assets/logos/google.svg';
 import githubLogo from '../assets/logos/github.svg';
@@ -25,6 +26,12 @@ export function BrandMark({ size = 30 }: { size?: number }) {
 }
 
 const LOGO_SRC = {
+  kilo: kiloCode,
+  opencode: opencodeMark,
+  openhands: openHandsLogo,
+} as const;
+
+export const LOGO_WORDMARK = {
   kilo: kiloCode,
   opencode: opencodeLogo,
   openhands: openHandsLogo,
@@ -52,16 +59,20 @@ function FallbackMark({ size = 26 }: { size?: number }) {
   );
 }
 
-/** Kilo's mark is dark on transparent, the other two are light: each gets a fitting tile. */
+const LOGO_TILE = {
+  // Kilo ships a full-bleed black tile, so its own artwork becomes the tile.
+  kilo: { fill: true, ratio: 1 },
+  opencode: { fill: false, ratio: 0.52 },
+  openhands: { fill: false, ratio: 0.8 },
+} as const;
+
+/** Every agent keeps its official colours; the frame stays neutral (#27272A). */
 export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: number }) {
   const [broken, setBroken] = useState(false);
-  const dark = agent.logo !== 'kilo';
-  const ratio = agent.logo === 'opencode' ? 0.74 : 0.58;
+  const tile = LOGO_TILE[agent.logo];
   return (
     <span
-      className={`grid shrink-0 place-items-center rounded-[10px] ${
-        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'bg-white'
-      }`}
+      className="grid shrink-0 place-items-center overflow-hidden rounded-[12px] border border-[#27272A] bg-[#0B0B0D]"
       style={{ width: size, height: size }}
     >
       {broken ? (
@@ -71,22 +82,20 @@ export function AgentLogo({ agent, size = 44 }: { agent: AgentMeta; size?: numbe
           src={LOGO_SRC[agent.logo]}
           alt={LOGO_NAME[agent.logo]}
           onError={() => setBroken(true)}
-          style={{ width: size * ratio }}
-          className="object-contain"
+          style={tile.fill ? { width: size, height: size } : { width: size * tile.ratio }}
+          className={tile.fill ? 'object-cover' : 'object-contain'}
         />
       )}
     </span>
   );
 }
 
-export function AgentWordmark({ agent }: { agent: AgentMeta }) {
+export function AgentWordmark({ agent, size = 18 }: { agent: AgentMeta; size?: number }) {
   const [broken, setBroken] = useState(false);
-  const dark = agent.logo !== 'kilo';
   return (
     <span
-      className={`flex items-center justify-center rounded-[7px] px-1.5 py-1 ${
-        dark ? 'bg-[#0B0B0D] ring-1 ring-white/12' : 'bg-white'
-      }`}
+      className="grid shrink-0 place-items-center overflow-hidden rounded-[7px] border border-[#27272A] bg-[#0B0B0D] px-1.5 py-1"
+      style={{ height: size + 10 }}
     >
       {broken ? (
         <span className="text-[9.5px] font-semibold tracking-tight text-white">{agent.name}</span>
@@ -95,7 +104,7 @@ export function AgentWordmark({ agent }: { agent: AgentMeta }) {
           src={LOGO_SRC[agent.logo]}
           alt={LOGO_NAME[agent.logo]}
           onError={() => setBroken(true)}
-          className="max-h-[14px] max-w-[64px] object-contain"
+          className="max-h-full max-w-[64px] object-contain"
         />
       )}
     </span>

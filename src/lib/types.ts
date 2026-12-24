@@ -101,6 +101,22 @@ export type Session = {
 
 export type AuthProvider = { id: string; label: string; configured: boolean };
 
+export type AgentSession = {
+  agent: AgentId;
+  name: string;
+  connected: boolean;
+  own_key: boolean;
+  pending: boolean;
+  oauth: boolean;
+  login_mode: 'oauth' | 'page';
+  login_url: string;
+  provider: string;
+  model: string;
+  key_masked: string;
+  account: string;
+  account_email: string;
+};
+
 export type AgentConnection = {
   id: AgentId;
   name: string;

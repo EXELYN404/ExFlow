@@ -176,7 +176,7 @@ function ModuleReader({
   const position = MODULES.findIndex((item) => item.id === module.id) + 1;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-20">
       <div className="flex items-center justify-between">
         <button
           type="button"
@@ -379,7 +379,7 @@ export function KelasPage() {
               Kelas Vibe Coding
             </h1>
             <p className="max-w-[46ch] text-[12px] leading-relaxed text-muted">
-              Delapan modul fundamental: cara berpikir, menulis prompt, mengarahkan agent, sampai rilis.
+              Dua belas modul berurutan: dari nol, membangun bertahap, sampai menjalankan agensi.
             </p>
           </header>
 

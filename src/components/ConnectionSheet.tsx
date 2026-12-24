@@ -119,7 +119,7 @@ export function ConnectionSheet({
             disabled={busy || loginPending !== null}
             className="flex w-full items-center gap-2.5 rounded-[14px] bg-surface shadow-card px-3 py-2.5 text-left transition active:scale-[.99] disabled:opacity-60"
           >
-            <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] bg-elevated text-[8px] font-bold tracking-tight text-ink ring-1 ring-hairline">
+            <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] border border-[#27272A] bg-elevated text-[8px] font-bold tracking-tight text-ink">
               OR
             </span>
             <span className="min-w-0 flex-1">
