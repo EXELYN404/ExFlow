@@ -118,6 +118,11 @@ async function publish(request, env) {
   const files = body.files && typeof body.files === 'object' ? body.files : {};
   if (!files['index.html']) return json({ ok: false, error: 'empty', message: 'index.html wajib ada' }, 400);
 
+  const total = Object.values(files).reduce((sum, value) => sum + new TextEncoder().encode(String(value)).length, 0);
+  if (total > 2 * 1024 * 1024) {
+    return json({ ok: false, error: 'too_large', message: `Bundel ${(total / 1048576).toFixed(1)} MB melebihi batas 2 MB` }, 413);
+  }
+
   const slug = `${slugify(body.slug || session.code.replace(/^EXFLOW-/, 'app-'))}-${Math.random().toString(36).slice(2, 6)}`;
   await env.DB.prepare('INSERT INTO sites (slug, owner_code, files, created_at) VALUES (?, ?, ?, ?)')
     .bind(slug, session.code, JSON.stringify(files), Date.now())
@@ -135,11 +140,15 @@ async function serveSite(env, slug, path) {
     return text('404 — bundel rusak', 404);
   }
   const wanted = path && path !== '/' ? path.replace(/^\/+/, '') : 'index.html';
-  const content = files[wanted] ?? files['index.html'] ?? '';
-  const type = wanted.endsWith('.css') ? 'text/css; charset=utf-8'
-    : wanted.endsWith('.js') ? 'application/javascript; charset=utf-8'
-    : wanted.endsWith('.json') ? 'application/json; charset=utf-8'
-    : wanted.endsWith('.svg') ? 'image/svg+xml'
+  const isAsset = /\.(css|js|mjs|json|svg|png|jpg|jpeg|gif|webp|ico|txt|woff2?|ttf|map)$/i.test(wanted);
+  // SPA fallback: unknown extension-less routes render index.html so client routing works.
+  const resolved = files[wanted] ? wanted : isAsset ? '' : 'index.html';
+  if (!resolved) return text('404 — aset tidak ditemukan', 404, 'text/plain; charset=utf-8');
+  const content = files[resolved] ?? '';
+  const type = resolved.endsWith('.css') ? 'text/css; charset=utf-8'
+    : resolved.endsWith('.js') ? 'application/javascript; charset=utf-8'
+    : resolved.endsWith('.json') ? 'application/json; charset=utf-8'
+    : resolved.endsWith('.svg') ? 'image/svg+xml'
     : 'text/html; charset=utf-8';
   return text(content, 200, type);
 }

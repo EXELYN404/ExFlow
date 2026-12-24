@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { publishSite } from '../lib/cloud';
+import { collectProjectFiles, publishSite } from '../lib/cloud';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
@@ -645,21 +645,45 @@ export function RuangPage() {
   const [previewError, setPreviewError] = useState('');
   const [published, setPublished] = useState('');
   const previewRef = useRef<HTMLIFrameElement>(null);
+  const [previewDoc, setPreviewDoc] = useState('');
+
+  // The engine serves the preview from another origin inside the APK, so the app
+  // loads the HTML itself and injects a reporter before rendering it inline.
+  useEffect(() => {
+    if (right !== 'preview' || !data?.room.project_id) return;
+    let cancelled = false;
+    const base = `/preview/${data.room.project_id}/index.html`;
+    void fetch(base)
+      .then((res) => res.text())
+      .then((html) => {
+        if (cancelled) return;
+        const reporter = `<script>
+(function () {
+  var send = function (kind, message) {
+    try { parent.postMessage({ exflow: 'preview-error', kind: kind, message: String(message).slice(0, 600) }, '*'); } catch (e) {}
+  };
+  window.onerror = function (m, f, l) { send('error', m + ' @ ' + f + ':' + l); };
+  window.addEventListener('unhandledrejection', function (e) { send('promise', e.reason); });
+  var original = console.error;
+  console.error = function () { send('console', Array.prototype.join.call(arguments, ' ')); original.apply(console, arguments); };
+})();
+</script>`;
+        setPreviewDoc(html.includes('</head>') ? html.replace('</head>', reporter + '</head>') : reporter + html);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [right, data?.room.project_id]);
 
   useEffect(() => {
     if (right !== 'preview') return;
-    const frame = previewRef.current;
-    const win = frame?.contentWindow as (Window & typeof globalThis & { __exflowHooked?: boolean }) | null;
-    if (!win || win.__exflowHooked) return;
-    win.__exflowHooked = true;
-    const report = (message: string) => setPreviewError(message.slice(0, 600));
-    win.addEventListener('error', (event) => report(`${(event as ErrorEvent).message} @ ${(event as ErrorEvent).filename}:${(event as ErrorEvent).lineno}`));
-    win.addEventListener('unhandledrejection', (event) => report(`Promise: ${String((event as PromiseRejectionEvent).reason)}`));
-    const original = win.console.error;
-    win.console.error = (...args: unknown[]) => {
-      report(args.map((a) => String(a)).join(' '));
-      original(...args);
+    const onMessage = (event: MessageEvent) => {
+      const payload = event.data as { exflow?: string; message?: string } | null;
+      if (payload?.exflow === 'preview-error' && payload.message) setPreviewError(payload.message);
     };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   }, [right, data?.room.project_id]);
 
   const magicFix = async () => {
@@ -672,8 +696,8 @@ export function RuangPage() {
   const publish = async () => {
     if (!data) return;
     try {
-      const html = await (await fetch(`/preview/${data.room.project_id}/index.html`)).text();
-      const res = await publishSite({ 'index.html': html }, data.room.project_id);
+      const files = await collectProjectFiles(data.room.project_id);
+      const res = await publishSite(files, data.room.project_id);
       setPublished(res.url);
       await navigator.clipboard?.writeText(res.url).catch(() => undefined);
     } catch (cause) {
@@ -708,7 +732,8 @@ export function RuangPage() {
             <iframe
               ref={previewRef}
               title="Live preview"
-              src={`/preview/${data.room.project_id}/index.html`}
+              srcDoc={previewDoc || undefined}
+              src={previewDoc ? undefined : `/preview/${data.room.project_id}/index.html`}
               className="min-h-0 w-full flex-1 rounded-[12px] border-0 bg-white"
             />
             <button
