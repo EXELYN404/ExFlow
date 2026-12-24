@@ -79,6 +79,9 @@ jobs:
       - name: Stage engine sidecar into jniLibs
         run: bash scripts/stage-android-sidecar.sh
 
+      - name: Build APK
+        run: npx tauri android build --apk --target aarch64
+
       - name: Check license server is in the bundle
         run: |
           set -euo pipefail
@@ -87,9 +90,6 @@ jobs:
             exit 1
           fi
           echo "license server baked into dist"
-
-      - name: Build APK
-        run: npx tauri android build --apk --target aarch64
 
       - name: Sign APK
         id: sign
