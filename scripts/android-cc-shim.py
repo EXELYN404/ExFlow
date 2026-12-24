@@ -12,7 +12,7 @@ import sys
 
 HOST_INCLUDE = "/usr/include/x86_64-linux-gnu"
 HOST_ONLY_LIBS = {"-lssl", "-lcrypto", "-lcurl", "-lpthread"}  # bionic keeps pthread inside libc
-LINK_LIBS = ["-lcurl", "-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
+LINK_LIBS = ["-lcurl", "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz"]
 
 real_cc = os.environ["EXFLOW_REAL_CC"]
 deps = os.environ["EXFLOW_DEPS"]
