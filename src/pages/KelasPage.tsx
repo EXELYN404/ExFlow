@@ -12,7 +12,7 @@ import {
 import { MODULES, TRACKS, moduleById } from '../data/curriculum';
 import type { Module } from '../data/curriculum';
 import { PROMPT_TEMPLATES } from '../data/prompts';
-import { api } from '../lib/api';
+import { api, isTauri } from '../lib/api';
 import { licenseName, licenseToken } from '../components/LicenseGate';
 import { useExFlow } from '../lib/store';
 import { CodeBlock, CopyButton, PromptBlock } from '../components/Code';
@@ -286,6 +286,15 @@ function CertificateButton({ name }: { name: string }) {
       setIssued(res);
       const canvas = drawCertificate(res.name || name, res.cert_id, res.issued_at);
       if (!canvas) throw new Error('Canvas tidak tersedia');
+      if (isTauri) {
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw new Error('Sertifikat gagal dibuat');
+        const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+        const { invoke } = await import('@tauri-apps/api/core');
+        const path = await invoke<string>('save_certificate_png', { name: res.cert_id, bytes });
+        notify(`Sertifikat tersimpan di ${path}`);
+        return;
+      }
       const link = document.createElement('a');
       link.download = `${res.cert_id}.png`;
       link.href = canvas.toDataURL('image/png');

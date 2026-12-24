@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, BadgeCheck, KeyRound, ShieldCheck } from 'lucide-react';
 import { BrandMark } from './Logos';
-import { api } from '../lib/api';
+import { activateLicense, sessionValid } from '../lib/license';
 import { Sheet } from './Ui';
 
 const TOKEN_KEY = 'exflow.license_token';
@@ -67,19 +67,16 @@ export function LicenseGate({ onActive }: { onActive: () => void }) {
   useEffect(() => {
     const token = licenseToken();
     if (!token) return;
-    void api
-      .get<{ valid: boolean }>(`/license/check?token=${token}`)
-      .then((res) => {
-        if (res.valid) onActive();
-      })
-      .catch(() => undefined);
+    void sessionValid(token).then((valid) => {
+      if (valid) onActive();
+    });
   }, [onActive]);
 
   const activate = async () => {
     setBusy(true);
     setError('');
     try {
-      const res = await api.post<{ token: string; code: string; name: string }>('/license/activate', {
+      const res = await activateLicense({
         code: formatCode(code),
         device_id: deviceId(),
         name: name.trim(),

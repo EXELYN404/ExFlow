@@ -1,0 +1,56 @@
+import { api } from './api';
+
+/**
+ * Central license server (Cloudflare Worker). When unset the app activates
+ * against the local Lyn engine, which keeps development and offline use working.
+ */
+export const licenseServerUrl = (
+  (import.meta.env.VITE_LICENSE_SERVER_URL as string | undefined) ?? ''
+).replace(/\/+$/, '');
+
+export type Activation = { token: string; code: string; name: string };
+
+const isOffline = (cause: unknown) =>
+  cause instanceof TypeError || (cause instanceof Error && /fetch|network/i.test(cause.message));
+
+async function remoteActivate(input: { code: string; device_id: string; name: string }): Promise<Activation> {
+  const res = await fetch(`${licenseServerUrl}/api/license/activate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: input.code, device_id: input.device_id, student_name: input.name }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { token?: string; code?: string; name?: string; message?: string };
+  if (!res.ok || !data.token) throw new Error(data.message ?? 'Aktivasi gagal');
+  return { token: data.token, code: data.code ?? input.code, name: data.name ?? input.name };
+}
+
+/** Remote first, then the local engine so a dead network never blocks activation. */
+export async function activateLicense(input: { code: string; device_id: string; name: string }): Promise<Activation> {
+  if (licenseServerUrl) {
+    try {
+      return await remoteActivate(input);
+    } catch (cause) {
+      if (!isOffline(cause)) throw cause;
+    }
+  }
+  return api.post<Activation>('/license/activate', input);
+}
+
+/** Offline-tolerant session check: an unreachable server keeps the stored session valid. */
+export async function sessionValid(token: string): Promise<boolean> {
+  if (!token) return false;
+  if (licenseServerUrl) {
+    try {
+      const res = await fetch(`${licenseServerUrl}/api/license/check?token=${encodeURIComponent(token)}`);
+      return res.ok;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    const res = await api.get<{ valid: boolean }>(`/license/check?token=${encodeURIComponent(token)}`);
+    return res.valid;
+  } catch {
+    return false;
+  }
+}

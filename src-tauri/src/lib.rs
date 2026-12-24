@@ -135,6 +135,39 @@ fn ensure_ui_assets(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 /// Opens a Cloudflare quick tunnel for host mode and returns the public URL.
+fn cloudflared_url() -> &'static str {
+    if cfg!(windows) {
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+    } else if cfg!(target_arch = "aarch64") {
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
+    } else {
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    }
+}
+
+fn download_cloudflared(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("bin");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" });
+    if path.exists() {
+        return Ok(path);
+    }
+    let bytes = tauri::async_runtime::block_on(async {
+        let res = reqwest::get(cloudflared_url()).await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("Unduhan cloudflared gagal ({})", res.status()));
+        }
+        res.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
+    })?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 fn host_mode_start(
     app: AppHandle,
@@ -151,9 +184,9 @@ fn host_mode_start(
     } else {
         resources.join("cloudflared")
     };
-    if !bin.exists() {
-        return Err("cloudflared belum dibundel. Tambahkan biner cloudflared ke resource aplikasi.".into());
-    }
+    // Bundled binary first; otherwise fetch cloudflared once into app data so a
+    // side-loaded APK can still open a public tunnel.
+    let bin = if bin.exists() { bin } else { download_cloudflared(&app)? };
     let (mut events, child) = app
         .shell()
         .command(bin.to_string_lossy().to_string())
@@ -226,6 +259,44 @@ fn save_export(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, S
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Writes a rendered certificate PNG into the public Pictures folder so it shows
+/// up in the phone gallery, falling back to Downloads and then app data.
+#[tauri::command]
+fn save_certificate_png(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, String> {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .collect();
+    let file_name = if safe.ends_with(".png") { safe } else { format!("{safe}.png") };
+
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().picture_dir() {
+        candidates.push(dir.join("ExFlow"));
+    }
+    if let Ok(dir) = app.path().download_dir() {
+        candidates.push(dir.join("ExFlow"));
+    }
+    if let Ok(dir) = app.path().app_data_dir() {
+        candidates.push(dir.join("certificates"));
+    }
+
+    let mut last_error = String::from("Tidak ada folder yang bisa ditulis");
+    for dir in candidates {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let path = dir.join(&file_name);
+        match std::fs::File::create(&path) {
+            Ok(mut file) => match file.write_all(&bytes) {
+                Ok(()) => return Ok(path.to_string_lossy().to_string()),
+                Err(err) => last_error = err.to_string(),
+            },
+            Err(err) => last_error = err.to_string(),
+        }
+    }
+    Err(last_error)
+}
+
 /// Downloads the update APK into the app cache so the system installer can read it.
 #[tauri::command]
 async fn download_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
@@ -288,6 +359,7 @@ pub fn run() {
             host_mode_start,
             host_mode_stop,
             save_export,
+            save_certificate_png,
             download_update,
             app_version
         ])
