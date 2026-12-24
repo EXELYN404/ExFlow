@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ExternalLink,
   FileCode2,
+  History,
   Loader2,
   Plus,
   RefreshCw,
@@ -46,6 +47,7 @@ import { AgentLogo } from '../components/Logos';
 import { Segmented, Sheet } from '../components/Ui';
 import { ConnectionSheet } from '../components/ConnectionSheet';
 import { AgentAuthSheet } from '../components/AgentAuthSheet';
+import { SnapshotSheet } from '../components/SnapshotSheet';
 import { RichText } from '../components/Code';
 import { ModelPill, ModelSelector } from '../components/ModelSelector';
 
@@ -184,6 +186,7 @@ export function AgentPage() {
     previewSrc,
     notify,
     agents,
+    refreshTree,
   } = useExFlow();
 
   const [view, setView] = useState<'chat' | 'preview'>('chat');
@@ -192,6 +195,7 @@ export function AgentPage() {
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [device, setDevice] = useState<'phone' | 'desktop'>('phone');
   const [reloadKey, setReloadKey] = useState(0);
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -255,7 +259,28 @@ export function AgentPage() {
           )}
           <span className="max-w-[92px] truncate text-[10px] font-medium text-muted">{entryLabel()}</span>
         </button>
+
+        {mode !== 'exelyn' && selected && (
+          <button
+            type="button"
+            onClick={() => setSnapshotsOpen(true)}
+            title="Undo versi proyek"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-elevated py-1.5 pl-2 pr-1.5 transition active:scale-[.98]"
+          >
+            <History size={11} className="text-silver" />
+            <span className="text-[10px] font-medium text-muted">Undo</span>
+          </button>
+        )}
       </div>
+
+      {snapshotsOpen && selected && (
+        <SnapshotSheet
+          projectId={selected.id}
+          projectName={selected.name}
+          onClose={() => setSnapshotsOpen(false)}
+          onRestored={() => void refreshTree(selected.id)}
+        />
+      )}
 
       <Segmented
         className="shrink-0"

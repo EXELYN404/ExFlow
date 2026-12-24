@@ -681,20 +681,36 @@ ISI FILE LENGKAP
 
 fn document_rules() -> str {
     return r##"
+ATURAN FILE DOKUMEN (WAJIB)
+Kalau pengguna meminta file PDF, Excel/XLSX, Word/DOCX, atau CSV, jangan menjalankan Python atau perintah shell, dan jangan hanya menjelaskan isi file. Balas dengan satu blok kode berpagar berbahasa exflow-doc berisi JSON, lalu maksimal dua kalimat penjelasan. Tanpa blok itu pengguna tidak menerima file apa pun dan permintaan dianggap gagal.
 
-DOKUMEN: kalau pengguna minta file PDF, Excel/XLSX, Word/DOCX, atau CSV, JANGAN menjalankan Python atau perintah shell. Tulis spesifikasi dokumen sebagai blok kode berpagar dengan bahasa exflow-doc berisi JSON, lalu aplikasi ExFlow yang membuat filenya dan menampilkan pratinjau di balon chat.
-
-Format PDF dan DOCX:
+PDF dan DOCX:
 ```exflow-doc
-{"kind":"pdf","title":"Laporan Bulanan","blocks":[{"type":"heading","text":"Ringkasan"},{"type":"text","text":"Isi paragraf lengkap."},{"type":"bullet","text":"Poin pertama"}]}
+{"kind":"pdf","title":"Penawaran Harga","blocks":[{"type":"heading","text":"Ringkasan"},{"type":"text","text":"Isi paragraf."},{"type":"bullet","text":"Poin pertama"}]}
 ```
 
-Format XLSX dan CSV:
+XLSX dan CSV:
 ```exflow-doc
-{"kind":"xlsx","title":"Rekap Nilai","sheets":[{"name":"Sheet1","rows":[["No","Nama","Nilai"],[1,"Ani",88]]}]}
+{"kind":"xlsx","title":"Rekap Nilai","sheets":[{"name":"Sheet1","rows":[["No","Nama","Nilai"],[1,"Ani",88],[2,"Budi",92]]}]}
 ```
 
-Aturan: kind hanya pdf, xlsx, docx, atau csv. Isi konten lengkap dan nyata, bukan placeholder. Setelah blok, jelaskan singkat isi dokumennya.
+kind hanya pdf, xlsx, docx, atau csv. Isi data lengkap dari pengguna, bukan placeholder. Kalau pengguna sudah memberi data, langsung buat blok tanpa bertanya lagi.
+
+STANDAR DOKUMEN PERUSAHAAN
+Tata letak: A4, margin 20mm, satu jenis huruf profesional (Arial/Helvetica) untuk seluruh dokumen. Hierarki maksimal tiga tingkat: judul, subjudul bagian, isi. Nomor halaman di footer. Tanpa ornamen dekoratif, tanpa emoji, tanpa warna selain hitam-abu-abu dan satu warna aksen.
+Isi: mulai dari kesimpulan yang bisa dibaca dalam 30 detik, lalu rincian pendukung. Setiap angka menyebut satuan dan sumbernya. Setiap asumsi ditulis di tempat pembaca melihatnya, bukan disembunyikan.
+PDF dan Word: kop dokumen (nama perusahaan, judul, nomor dokumen, tanggal, penerima), garis pemisah tipis di bawah kop, lalu badan dokumen. Daftar isi hanya bila lebih dari lima bagian. Tabel memakai lebar kolom tetap dan header berulang di halaman baru.
+Excel: pakai formula aktif, jangan menulis hasil hitungan sebagai angka mati. Total memakai SUM, subtotal memakai SUM range, persentase memakai pembagian sel. Baris pertama header tebal dengan latar abu muda, angka rata kanan, teks rata kiri, kolom mata uang memakai format angka dua desimal. Sertakan satu baris contoh bila file dibuat untuk diisi orang lain, dan legenda singkat sel mana yang boleh diubah.
+CSV: baris pertama header, pemisah koma, tanpa kolom kosong di ujung, tanpa format tampilan.
+
+INVOICE DAN PENAWARAN HARGA
+Susunan wajib: identitas penerbit, nomor dokumen, tanggal terbit, tanggal jatuh tempo, identitas klien, tabel item (deskripsi, jumlah, harga satuan, total), subtotal, pajak bila ada, total akhir, catatan pembayaran, dan nama penanggung jawab. Nomor dokumen berpola INV-YYYYMM-XXX atau QUO-YYYYMM-XXX. Mata uang ditulis lengkap (Rp atau IDR) dan konsisten di seluruh dokumen.
+
+BAHASA
+Tulis seperti manusia yang mengirim dokumen ke kolega: kalimat aktif, pendek, satu gagasan per kalimat. Sebut pelaku. Hindari nominalisasi berlebihan dan kalimat pasif tanpa subjek. Untuk prosedur pakai kalimat perintah.
+Dilarang: "tidak hanya X tetapi juga Y", "pada intinya", "mari kita bahas", "yang perlu Anda tahu", penutup satu baris yang mengulang paragraf, tiga kata benda yang dipaksakan, klaim signifikansi berlebihan ("tonggak sejarah", "mengubah cara kerja"), bahasa jualan, tanda pisah berlebihan, huruf tebal sebagai hiasan, dan sisa percakapan chatbot ("Tentu!", "Sebagai AI", "Semoga membantu").
+Kata yang dihindari: additionally, crucial, delve, robust, showcase, underscore, landscape, pivotal, tapestry, testament, seamless, leverage, elevate, unlock. Padanan Indonesia yang dihindari: mendalam, krusial, tangguh, menonjolkan, lanskap, tonggak, mengubah permainan.
+Ganti kata sifat kosong dengan detail yang bisa diperiksa. Pertahankan kutipan langsung, angka, nama, tanggal, dan kesimpulan penulis apa adanya. Jangan menambah janji yang tidak diminta.
 "##
 }
 
@@ -868,6 +884,83 @@ fn results_text(results: Json) -> str {
     return out
 }
 
+const SNAP_ROOT: str = ".exflow/snapshots"
+const SNAP_LIMIT: int = 10
+
+fn copy_tree(src: str, dst: str) -> bool {
+    if fs.mkdir(dst).is_err() && !fs.exists(dst) { return false }
+    match fs.list(src) {
+        err(e) => { return false },
+        ok(names) => {
+            for name in names {
+                if name == "." || name == ".." || name == ".git" || name == "node_modules" { continue }
+                let from = src + "/" + name
+                let to = dst + "/" + name
+                match fs.list(from) {
+                    ok(inner) => { if !copy_tree(from, to) { return false } },
+                    err(e) => {
+                        let body = fs.read(from).unwrap_or("")
+                        if fs.write(to, body).is_err() { return false }
+                    }
+                }
+            }
+        }
+    }
+    return true
+}
+
+fn snapshot_project(id: str) -> str {
+    if !valid_id(id) { return "" }
+    let root = project_root(id)
+    if !fs.exists(root) { return "" }
+    let stamp = time.now_ms().to_str()
+    let dir = SNAP_ROOT + "/" + id
+    let base = fs.mkdir(CONF_DIR)
+    let parent = fs.mkdir(SNAP_ROOT)
+    let own = fs.mkdir(dir)
+    let target = dir + "/" + stamp
+    if !copy_tree(root, target) { return "" }
+    let names = fs.list(dir).unwrap_or([])
+    let mut stamps: List<str> = []
+    for name in names {
+        if name == "." || name == ".." { continue }
+        stamps.push(name)
+    }
+    stamps.sort_by(|s: str| s.to_int())
+    let mut extra = stamps.len() - SNAP_LIMIT
+    for name in stamps {
+        if extra <= 0 { break }
+        remove_tree(dir + "/" + name)
+        extra = extra - 1
+    }
+    return stamp
+}
+
+fn snapshot_list(id: str) -> List<str> {
+    if !fs.exists(SNAP_ROOT + "/" + id) { return [] }
+    let names = fs.list(SNAP_ROOT + "/" + id).unwrap_or([])
+    let mut stamps: List<str> = []
+    for name in names {
+        if name == "." || name == ".." { continue }
+        stamps.push(name)
+    }
+    stamps.sort_by(|s: str| 0 - s.to_int())
+    return stamps
+}
+
+fn snapshot_restore(id: str, stamp: str) -> bool {
+    if !valid_id(id) || stamp.len() == 0 || stamp.contains("..") || stamp.contains("/") { return false }
+    let source = SNAP_ROOT + "/" + id + "/" + stamp
+    if !fs.exists(source) { return false }
+    let root = project_root(id)
+    if fs.exists(root) {
+        let before = snapshot_project(id)
+        remove_tree(root)
+    }
+    let ready = fs.mkdir(root)
+    return copy_tree(source, root)
+}
+
 fn run_agent(ws: WebSocket, raw: str) -> int {
     let req = json.parse_or(raw, json.object())
     let id = jstr(req, "project").trim()
@@ -884,6 +977,10 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
     if prompt.len() == 0 {
         agent_event(ws, "error", "Tulis dulu permintaan untuk agen")
         return 0
+    }
+    let checkpoint = snapshot_project(id)
+    if checkpoint.len() > 0 {
+        agent_event(ws, "checkpoint", checkpoint)
     }
     let pick = jstr(req, "model").trim()
     let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
@@ -2510,6 +2607,43 @@ fn h_project_tree(req: Request) -> Response {
     return ok_json(json.encode(o))
 }
 
+fn h_snapshots(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let list = json.list()
+    for stamp in snapshot_list(id) {
+        let item = json.object()
+        json.set_str(item, "id", stamp)
+        json.set_int(item, "created", stamp.to_int())
+        json.push(list, item)
+    }
+    let o = json.object()
+    json.set(o, "snapshots", list)
+    return ok_json(json.encode(o))
+}
+
+fn h_snapshot_create(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let stamp = snapshot_project(id)
+    if stamp.len() == 0 { return fail(400, "snapshot_failed", "Snapshot gagal dibuat") }
+    let o = json.object()
+    json.set_str(o, "snapshot", stamp)
+    return ok_json(json.encode(o))
+}
+
+fn h_snapshot_restore(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let body = body_json(req)
+    let stamp = jstr(body, "snapshot")
+    if !snapshot_restore(id, stamp) { return fail(400, "restore_failed", "Versi tidak bisa dipulihkan") }
+    let o = json.object()
+    json.set_bool(o, "ok", true)
+    json.set_str(o, "snapshot", stamp)
+    return ok_json(json.encode(o))
+}
+
 fn h_project_file(req: Request) -> Response {
     let id = req.param("id").unwrap_or("")
     if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
@@ -3638,6 +3772,9 @@ fn main() -> int {
     srv.get("/api/projects/:id/file", h_project_file)
     srv.put("/api/projects/:id/file", h_project_file_write)
     srv.get("/api/projects/:id/files", h_project_files)
+    srv.get("/api/projects/:id/snapshots", h_snapshots)
+    srv.post("/api/projects/:id/snapshot", h_snapshot_create)
+    srv.post("/api/projects/:id/snapshot/restore", h_snapshot_restore)
     srv.get("/api/settings", h_settings_get)
     srv.post("/api/settings", h_settings_set)
     srv.post("/api/settings/test", h_settings_test)

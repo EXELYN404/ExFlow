@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { InvoiceSheet } from '../components/InvoiceSheet';
 import {
   ArrowUpRight,
   CheckCircle2,
   Download,
   FileCode2,
+  FileText,
   FolderKanban,
   Loader2,
   Plus,
@@ -78,6 +80,7 @@ function ProjectCard({
 }
 
 export function ProjekPage() {
+  const [invoiceProject, setInvoiceProject] = useState<Project | null>(null);
   const {
     projects,
     active,
@@ -240,14 +243,26 @@ export function ProjekPage() {
       ) : (
         <div className="space-y-1.5">
           {list.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              selected={project.id === selected?.id}
-              onSelect={() => selectProject(project.id)}
-            />
+            <div key={project.id} className="space-y-1">
+              <ProjectCard
+                project={project}
+                selected={project.id === selected?.id}
+                onSelect={() => selectProject(project.id)}
+              />
+              <button
+                type="button"
+                onClick={() => setInvoiceProject(project)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-[12px] bg-elevated py-1.5 text-[10.5px] font-medium text-muted transition active:scale-[0.99] hover:text-ink"
+              >
+                <FileText size={11} /> Buat Penawaran / Invoice PDF
+              </button>
+            </div>
           ))}
         </div>
+      )}
+
+      {invoiceProject && (
+        <InvoiceSheet projectName={invoiceProject.name} onClose={() => setInvoiceProject(null)} />
       )}
 
       {selected && (

@@ -29,7 +29,7 @@ export const MIME: Record<DocKind, string> = {
   csv: 'text/csv',
 };
 
-const BLOCK = /```exflow-doc[ \t]*\n([\s\S]*?)```/g;
+const BLOCK = /```(?:exflow[-_]doc|exflow|json)[ \t]*\n([\s\S]*?)```/g;
 
 export function parseDocuments(text: string): { specs: DocSpec[]; text: string } {
   const specs: DocSpec[] = [];
@@ -37,6 +37,7 @@ export function parseDocuments(text: string): { specs: DocSpec[]; text: string }
     try {
       const parsed = JSON.parse(body) as DocSpec;
       if (parsed?.kind && MIME[parsed.kind]) specs.push(parsed);
+      else return _;
     } catch {
       return _;
     }
