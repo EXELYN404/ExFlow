@@ -47,7 +47,7 @@ const PROVIDERS = [
   { id: 'gemini', key: 'GEMINI_API_KEY', endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', models: ['gemini-2.0-flash', 'gemini-1.5-flash'] },
   { id: 'nvidia', key: 'NVIDIA_API_KEY', endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions', models: ['qwen/qwen4-35b-a3b', 'nvidia/nemotron-3.5-lightning-30b-a3b'] },
   { id: 'openrouter', key: 'OPENROUTER_API_KEY', endpoint: 'https://openrouter.ai/api/v1/chat/completions', models: ['meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-r1:free', 'google/gemma-3-27b-it:free'] },
-  { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'] },
+  { id: 'groq', key: 'GROQ_API_KEY', endpoint: 'https://api.groq.com/openai/v1/chat/completions', models: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'] },
 ];
 
 async function quota(env, token, bucket, limit) {
