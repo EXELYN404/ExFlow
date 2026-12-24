@@ -24,14 +24,27 @@ def main() -> int:
         text=True,
         check=True,
     ).stdout
-    icons = re.findall(r"application-icon-\d+:'([^']+)'", badging)
-    if not icons:
+    # 65534 is the adaptive-icon XML entry, which is not an image.
+    densities = [
+        (int(density), path)
+        for density, path in re.findall(r"application-icon-(\d+):'([^']+)'", badging)
+        if int(density) != 65534
+    ]
+    if not densities:
         print('no launcher icon found in the APK', file=sys.stderr)
         return 1
 
-    packaged_name = sorted(icons)[-1]
     with zipfile.ZipFile(apk) as archive:
-        packaged = Image.open(io.BytesIO(archive.read(packaged_name))).convert('RGBA')
+        for _, path in sorted(densities, reverse=True):
+            try:
+                packaged = Image.open(io.BytesIO(archive.read(path))).convert('RGBA')
+            except Exception:
+                continue
+            packaged_name = path
+            break
+        else:
+            print('launcher icon entries are not readable images', file=sys.stderr)
+            return 1
     expected = Image.open('src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png').convert('RGBA')
 
     diff = ImageChops.difference(packaged.resize(expected.size), expected)
