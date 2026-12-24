@@ -18,105 +18,213 @@ import { useExFlow } from '../lib/store';
 import { CodeBlock, CopyButton, PromptBlock } from '../components/Code';
 import { Segmented } from '../components/Ui';
 
+const CERT_W = 1600;
+const CERT_H = 1130;
+
+function tracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number) {
+  const chars = Array.from(text);
+  const widths = chars.map((char) => ctx.measureText(char).width);
+  const total = widths.reduce((sum, width) => sum + width, 0) + spacing * (chars.length - 1);
+  let x = cx - total / 2;
+  ctx.textAlign = 'left';
+  chars.forEach((char, index) => {
+    ctx.fillText(char, x, y);
+    x += widths[index] + spacing;
+  });
+}
+
 function drawCertificate(name: string, certId: string, issuedAt: number) {
   const canvas = document.createElement('canvas');
-  canvas.width = 1600;
-  canvas.height = 1120;
+  canvas.width = CERT_W;
+  canvas.height = CERT_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  ctx.fillStyle = '#050506';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  const cx = CERT_W / 2;
+
+  ctx.fillStyle = '#09090B';
+  ctx.fillRect(0, 0, CERT_W, CERT_H);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= CERT_W; x += 40) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, CERT_H);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= CERT_H; y += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(CERT_W, y);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = '#27272A';
   ctx.lineWidth = 2;
-  ctx.strokeRect(56, 56, canvas.width - 112, canvas.height - 112);
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 2;
+  ctx.strokeRect(40, 40, CERT_W - 80, CERT_H - 80);
+  ctx.strokeStyle = 'rgba(228,228,231,0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(72, 72, CERT_W - 144, CERT_H - 144);
+
+  ctx.strokeStyle = '#E4E4E7';
+  ctx.lineWidth = 2.4;
+  const len = 46;
+  const bracket = (x: number, y: number, sx: number, sy: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x + sx * len, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + sy * len);
+    ctx.stroke();
+  };
+  bracket(46, 46, 1, 1);
+  bracket(CERT_W - 46, 46, -1, 1);
+  bracket(46, CERT_H - 46, 1, -1);
+  bracket(CERT_W - 46, CERT_H - 46, -1, -1);
+
+  ctx.strokeStyle = 'rgba(228,228,231,0.4)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(120, 116, 56, 56, 16);
+  ctx.roundRect(cx - 32, 118, 64, 64, 18);
   ctx.stroke();
   ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.4;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(146, 136);
-  ctx.lineTo(133, 146);
-  ctx.lineTo(146, 156);
-  ctx.moveTo(168, 136);
-  ctx.lineTo(181, 146);
-  ctx.lineTo(168, 156);
+  ctx.moveTo(cx - 8, 142);
+  ctx.lineTo(cx - 21, 152);
+  ctx.lineTo(cx - 8, 162);
+  ctx.moveTo(cx + 8, 142);
+  ctx.lineTo(cx + 21, 152);
+  ctx.lineTo(cx + 8, 162);
   ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(133, 160, 30, 6);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 30px Inter, system-ui, sans-serif';
-  ctx.fillText('EXFLOW', 196, 150);
-  ctx.fillStyle = '#8A8A93';
-  ctx.font = '500 18px Inter, system-ui, sans-serif';
-  ctx.fillText('VIBE CODING WORKSPACE', 196, 182);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 74px Inter, system-ui, sans-serif';
-  ctx.fillText('Sertifikat Kelulusan', 120, 340);
+  ctx.fillRect(cx - 20, 166, 40, 6);
 
   ctx.fillStyle = '#A1A1AA';
-  ctx.font = '400 26px Inter, system-ui, sans-serif';
-  ctx.fillText('Diberikan kepada', 120, 410);
+  ctx.font = '500 15px Inter, system-ui, sans-serif';
+  tracked(ctx, 'EXELYN RESEARCH • OFFICIAL CERTIFICATION', cx, 228, 5.2);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 58px Inter, system-ui, sans-serif';
-  ctx.fillText(name, 120, 486);
+  ctx.font = '600 64px Inter, system-ui, sans-serif';
+  tracked(ctx, 'SERTIFIKAT KELULUSAN', cx, 340, 3);
 
-  ctx.fillStyle = '#A1A1AA';
-  ctx.font = '400 24px Inter, system-ui, sans-serif';
-  const body =
-    'telah menyelesaikan seluruh 12 modul Kelas Vibe Coding ExFlow,';
-  const body2 = 'termasuk alur proyek, prompt, agen, dan build aplikasi.';
-  ctx.fillText(body, 120, 560);
-  ctx.fillText(body2, 120, 598);
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.beginPath();
-  ctx.moveTo(120, 700);
-  ctx.lineTo(1480, 700);
-  ctx.stroke();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 24px Inter, system-ui, sans-serif';
-  ctx.fillText(certId, 120, 770);
-  ctx.fillStyle = '#6E6E78';
-  ctx.font = '400 20px Inter, system-ui, sans-serif';
-  ctx.fillText('ID Sertifikat', 120, 800);
-  ctx.fillText(new Date(issuedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }), 120, 848);
-
-  ctx.fillStyle = '#30D158';
-  ctx.font = '600 22px Inter, system-ui, sans-serif';
-  ctx.fillText('TERVERIFIKASI', 120, 940);
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(620, 900);
-  ctx.lineTo(1020, 900);
-  ctx.stroke();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 24px Inter, system-ui, sans-serif';
-  ctx.fillText('Exelyn Research', 620, 938);
-  ctx.fillStyle = '#6E6E78';
-  ctx.font = '400 18px Inter, system-ui, sans-serif';
-  ctx.fillText('Pendiri & Kurikulum ExFlow', 620, 966);
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(1330, 830, 96, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 26px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#71717A';
+  ctx.font = '400 22px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('EXFLOW', 1330, 820);
-  ctx.fillStyle = '#8A8A93';
-  ctx.font = '400 18px Inter, system-ui, sans-serif';
-  ctx.fillText('12 / 12 MODUL', 1330, 852);
+  ctx.fillText('Official Vibe Coding Certification', cx, 382);
+
+  ctx.fillStyle = '#71717A';
+  ctx.font = '500 14px Inter, system-ui, sans-serif';
+  tracked(ctx, 'DIANUGERAHKAN KEPADA', cx, 470, 6);
+
+  let size = 82;
+  ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+  while (ctx.measureText(name).width > 1100 && size > 40) {
+    size -= 4;
+    ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.fillText(name, cx, 566);
+
+  const hairline = ctx.createLinearGradient(cx - 190, 0, cx + 190, 0);
+  hairline.addColorStop(0, 'rgba(228,228,231,0)');
+  hairline.addColorStop(0.5, 'rgba(228,228,231,0.75)');
+  hairline.addColorStop(1, 'rgba(228,228,231,0)');
+  ctx.strokeStyle = hairline;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx - 190, 606);
+  ctx.lineTo(cx + 190, 606);
+  ctx.stroke();
+
+  ctx.fillStyle = '#A1A1AA';
+  ctx.font = '400 23px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  [
+    'Telah menyelesaikan seluruh 12 Modul Kurikulum Fundamental',
+    'Pemrograman & AI Agentic Vibe Coding serta membangun proyek',
+    'aplikasi nyata menggunakan ExFlow Studio.',
+  ].forEach((line, index) => ctx.fillText(line, cx, 668 + index * 38));
+
+  const leftX = 320;
+  ctx.fillStyle = '#52525B';
+  ctx.font = '500 12px Inter, system-ui, sans-serif';
+  tracked(ctx, 'CREDENTIAL ID', leftX, 902, 4.5);
+  ctx.fillStyle = '#E4E4E7';
+  ctx.font = '500 21px "SFMono-Regular", ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(certId, leftX, 938);
+  ctx.fillStyle = '#52525B';
+  ctx.font = '500 12px Inter, system-ui, sans-serif';
+  tracked(ctx, 'DITERBITKAN', leftX, 982, 4.5);
+  ctx.fillStyle = '#A1A1AA';
+  ctx.font = '400 19px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    new Date(issuedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }),
+    leftX,
+    1012,
+  );
+
+  const sealY = 940;
+  ctx.strokeStyle = 'rgba(228,228,231,0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, sealY, 100, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(228,228,231,0.26)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, sealY, 88, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(228,228,231,0.14)';
+  ctx.beginPath();
+  ctx.arc(cx, sealY, 78, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 19px Inter, system-ui, sans-serif';
+  tracked(ctx, 'EXFLOW', cx, sealY - 16, 4);
+  ctx.fillStyle = '#A1A1AA';
+  ctx.font = '500 10px Inter, system-ui, sans-serif';
+  tracked(ctx, 'VERIFIED', cx, sealY + 6, 4.5);
+  ctx.fillStyle = '#71717A';
+  ctx.font = '400 8px Inter, system-ui, sans-serif';
+  tracked(ctx, '12/12 MODULES • 2026', cx, sealY + 30, 1.2);
+
+  const sigX = 1280;
+  ctx.fillStyle = '#E4E4E7';
+  ctx.font = 'italic 46px Georgia, "DejaVu Serif", serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Exelyn', sigX, 936);
+
+  ctx.strokeStyle = 'rgba(228,228,231,0.75)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sigX - 104, 950);
+  ctx.bezierCurveTo(sigX - 60, 938, sigX - 20, 962, sigX + 26, 944);
+  ctx.bezierCurveTo(sigX + 60, 930, sigX + 84, 952, sigX + 104, 934);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(228,228,231,0.32)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sigX - 128, 968);
+  ctx.lineTo(sigX + 128, 968);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '600 21px Inter, system-ui, sans-serif';
+  ctx.fillText('Exelyn Research', sigX, 1000);
+  ctx.fillStyle = '#71717A';
+  ctx.font = '400 14px Inter, system-ui, sans-serif';
+  ctx.fillText('Founder & Lead Architect', sigX, 1026);
+
+  ctx.fillStyle = '#3F3F46';
+  ctx.font = '500 11px Inter, system-ui, sans-serif';
+  tracked(ctx, 'EXFLOW STUDIO · EXELYN RESEARCH', cx, 1076, 5);
   return canvas;
 }
 
