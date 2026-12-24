@@ -67,6 +67,9 @@ jobs:
           LYN_BIN: .lyn-toolchain/lyn
         run: bash scripts/build-android-engine.sh
 
+      - name: Generate launcher icons from the ExFlow mark
+        run: npx tauri icon src-tauri/icons/app-icon.png
+
       - name: Generate Android project
         run: npx tauri android init --ci
 
@@ -79,7 +82,26 @@ jobs:
       - name: Stage engine sidecar into jniLibs
         run: bash scripts/stage-android-sidecar.sh
 
+      - name: Configure release signing for Gradle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set; refusing to build an unsigned APK"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          bash scripts/patch-android-signing.sh
+          grep -q 'exflowRelease' src-tauri/gen/android/app/build.gradle.kts
+          echo "Gradle will zipalign and apksign the release build"
+
       - name: Build APK
+        env:
+          EXFLOW_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          EXFLOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EXFLOW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          EXFLOW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: npx tauri android build --apk --target aarch64
 
       - name: Check license server is in the bundle
@@ -91,37 +113,60 @@ jobs:
           fi
           echo "license server baked into dist"
 
-      - name: Sign APK
-        id: sign
+      - name: Collect the signed APK
+        id: apk
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          OUT="ExFlow-$VERSION.apk"
+          SRC="$(find src-tauri/gen/android/app/build/outputs/apk -name 'app-release.apk' | head -1)"
+          if [ -z "$SRC" ]; then
+            echo "::error::Gradle produced no signed app-release.apk"
+            find src-tauri/gen/android/app/build/outputs -name '*.apk'
+            exit 1
+          fi
+          # Copy only: never touch the archive after Gradle signed it.
+          cp "$SRC" "$OUT"
+          sha256sum "$OUT" | tee "$OUT.sha256"
+          echo "apk=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Audit the APK before publishing
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APK: ${{ steps.apk.outputs.apk }}
         run: |
           set -euo pipefail
           BT="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS"
-          APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -1)"
-          if [ -z "$APK" ]; then
-            echo "no release apk produced"; find src-tauri/gen/android/app/build/outputs -name '*.apk'; exit 1
-          fi
-          OUT="ExFlow-$(node -p "require('./package.json').version").apk"
-          if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
-            "$BT/zipalign" -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
-            "$BT/apksigner" sign \
-              --ks "$RUNNER_TEMP/release.p12" --ks-type PKCS12 \
-              --ks-pass "pass:$KEYSTORE_PASSWORD" --ks-key-alias "$KEY_ALIAS" \
-              --key-pass "pass:$KEY_PASSWORD" \
-              --out "$OUT" "$RUNNER_TEMP/aligned.apk"
-            "$BT/apksigner" verify --print-certs "$OUT"
-          else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; falling back to a debug build"
-            npx tauri android build --apk --target aarch64 --debug
-            DEBUG_APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*debug*.apk' | head -1)"
-            cp "$DEBUG_APK" "$OUT"
-          fi
-          sha256sum "$OUT" | tee "$OUT.sha256"
+          fail() { echo "::error::$1"; exit 1; }
+
+          echo "== 1. size =="
+          SIZE=$(stat -c%s "$APK")
+          echo "apk bytes: $SIZE"
+          [ "$SIZE" -gt 8388608 ] || fail "APK too small ($SIZE bytes); the web bundle or engine is missing"
+          NATIVE=$(unzip -l "$APK" | awk '/libexflow/ {s+=$1} END {print s+0}')
+          echo "native payload bytes: $NATIVE"
+          [ "$NATIVE" -gt 18000000 ] || fail "native payload $NATIVE bytes; expected the 18 MB Rust core plus the Lyn engine"
+
+          echo "== 2. web bundle and logos =="
+          unzip -l "$APK" | grep -q 'assets/dist/index.html' || fail "assets/dist/index.html missing"
+          unzip -l "$APK" | grep -Eq 'assets/dist/assets/[^ ]+\.js' || fail "JS bundle missing"
+          unzip -l "$APK" | grep -Eq 'assets/dist/assets/[^ ]+\.css' || fail "CSS bundle missing"
+          unzip -l "$APK" | grep -q 'assets/dist/assets/openhands-' || fail "OpenHands logo missing"
+          JS="$(unzip -Z1 "$APK" | grep -E '^assets/dist/assets/index-.*\.js$' | head -1)"
+          [ -n "$JS" ] || fail "main JS entry missing"
+          for brand in Kilo OpenCode; do
+            unzip -p "$APK" "$JS" | grep -q "$brand" || fail "$brand logo missing from the bundle"
+          done
+
+          echo "== 3. engine and Rust core =="
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow-server.so' || fail "Lyn engine (libexflow-server.so) missing"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow_lib.so' || fail "Rust core (libexflow_lib.so) missing"
+
+          echo "== 4. signature =="
+          "$BT/zipalign" -c -v 4 "$APK" > /dev/null || fail "APK is not 4-byte aligned"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.txt
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' apksigner.txt || fail "v2 signature missing"
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' apksigner.txt || fail "v3 signature missing"
+          echo "all audit gates passed"
 
       - name: Publish release for in-app updates
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'

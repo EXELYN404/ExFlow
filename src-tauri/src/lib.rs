@@ -52,6 +52,25 @@ fn engine_ready() -> bool {
     engine_up()
 }
 
+/// Android ships the engine as a jniLib, which the installer extracts into the
+/// app's native library directory. Tauri resolves sidecars relative to the
+/// process binary, so look the engine up next to the loaded app library instead.
+#[cfg(target_os = "android")]
+fn android_engine_path() -> Option<std::path::PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    for line in maps.lines() {
+        let path = line.split_whitespace().last()?;
+        if !path.ends_with("/libexflow_lib.so") {
+            continue;
+        }
+        let engine = std::path::Path::new(path).parent()?.join("libexflow-server.so");
+        if engine.exists() {
+            return Some(engine);
+        }
+    }
+    None
+}
+
 fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>) -> Result<(), String> {
     if engine_up() {
         return Ok(());
@@ -65,11 +84,21 @@ fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>
         let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
     }
 
-    let sidecar = app
+    #[cfg(target_os = "android")]
+    let engine = match android_engine_path() {
+        Some(path) => app.shell().command(path),
+        None => app
+            .shell()
+            .sidecar("exflow-server")
+            .map_err(|e| format!("sidecar missing: {e}"))?,
+    };
+    #[cfg(not(target_os = "android"))]
+    let engine = app
         .shell()
         .sidecar("exflow-server")
-        .map_err(|e| format!("sidecar missing: {e}"))?
-        .current_dir(data_dir);
+        .map_err(|e| format!("sidecar missing: {e}"))?;
+
+    let sidecar = engine.current_dir(data_dir);
 
     let sidecar = match public_url {
         Some(url) if !url.is_empty() => sidecar.env("EXFLOW_PUBLIC_URL", url),

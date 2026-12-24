@@ -6,16 +6,31 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.2.1** (versionCode 4).
+Versi terbaru: **0.2.2** (versionCode 5).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.2.1.apk
+adb install -r ExFlow-0.2.2.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
 dipasang menimpa versi sebelumnya tanpa menghapus data proyek.
+
+## Build APK
+
+Ikon launcher dibuat dari `src-tauri/icons/app-icon.png` lewat `npx tauri icon`,
+lalu Gradle menandatangani APK sendiri (`signingConfigs.exflowRelease` dibaca dari
+environment) sehingga `zipalign` dan `apksigner` v1+v2+v3 berjalan di dalam build.
+APK tidak pernah diubah setelah ditandatangani.
+
+Sebelum diunggah, `.github/workflows/android.yml` menjalankan empat gerbang audit
+dan berhenti kalau salah satu gagal:
+
+1. ukuran APK wajar dan muatan native (`libexflow*`) di atas 18 MB;
+2. `assets/dist/index.html`, bundel JS/CSS, serta logo Kilo, OpenCode, dan OpenHands ada;
+3. `lib/arm64-v8a/libexflow-server.so` (engine Lyn) dan `libexflow_lib.so` (Rust) ada;
+4. `apksigner verify` melaporkan skema v2 dan v3 aktif, dan `zipalign -c` lolos.
 
 ## Arsitektur
 
