@@ -67,11 +67,14 @@ jobs:
           LYN_BIN: .lyn-toolchain/lyn
         run: bash scripts/build-android-engine.sh
 
-      - name: Generate launcher icons from the ExFlow mark
-        run: npx tauri icon src-tauri/icons/app-icon.png
-
       - name: Generate Android project
         run: npx tauri android init --ci
+
+      - name: Generate launcher icons from the ExFlow mark
+        run: |
+          set -euo pipefail
+          npx tauri icon src-tauri/icons/app-icon.png
+          bash scripts/stage-android-icons.sh
 
       - name: Allow loopback cleartext for the engine
         run: bash scripts/patch-android-cleartext.sh
@@ -156,6 +159,10 @@ jobs:
           for brand in Kilo OpenCode; do
             unzip -p "$APK" "$JS" | grep -q "$brand" || fail "$brand logo missing from the bundle"
           done
+
+          echo "== 2b. launcher icon =="
+          python3 -c "import PIL" 2>/dev/null || pip install --quiet pillow
+          python3 scripts/audit-apk-icon.py "$APK" "$BT"
 
           echo "== 3. engine and Rust core =="
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow-server.so' || fail "Lyn engine (libexflow-server.so) missing"
