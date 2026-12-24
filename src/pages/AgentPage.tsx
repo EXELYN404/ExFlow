@@ -36,7 +36,7 @@ const RESEARCH_SUGGESTIONS = [
 function ToolList({ tools }: { tools: ToolEvent[] }) {
   if (!tools.length) return null;
   return (
-    <ul className="mt-2 space-y-1 border-t border-hairline pt-2">
+    <ul className="mt-2 space-y-1 bg-white/[0.04] rounded-[10px] p-2">
       {tools.map((tool, index) => (
         <li key={`${tool.path}-${index}`} className="flex items-start gap-1.5">
           <FileCode2
@@ -103,7 +103,7 @@ function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
         <RichText text={prose(message.text)} />
         {message.tools && <ToolList tools={message.tools} />}
         {message.sources && message.sources.length > 0 && (
-          <div className="mt-2 space-y-1 border-t border-hairline pt-2">
+          <div className="mt-2 space-y-1 rounded-[10px] bg-white/[0.04] p-2">
             <p className="flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
               <Search size={9} /> Sumber
             </p>
@@ -132,6 +132,7 @@ export function AgentPage() {
   const {
     mode,
     setMode,
+    agent,
     session,
     startLogin,
     signOut,
@@ -236,7 +237,31 @@ export function AgentPage() {
 
       {view === 'chat' ? (
         <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-surface shadow-card">
-          <div ref={scroller} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-elevated/60 p-3">
+          <div className="flex shrink-0 items-center gap-1 px-2.5 py-2">
+            <span className="mr-0.5 text-[9px] font-medium uppercase tracking-[0.14em] text-silver">Ruang</span>
+            <button
+              type="button"
+              onClick={() => setMode('exelyn')}
+              className={`rounded-full px-2.5 py-1 text-[10.5px] font-medium transition ${
+                mode === 'exelyn' ? 'bg-ink text-canvas' : 'bg-elevated text-muted hover:text-ink'
+              }`}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode(agent)}
+              className={`rounded-full px-2.5 py-1 text-[10.5px] font-medium transition ${
+                mode === 'exelyn' ? 'bg-elevated text-muted hover:text-ink' : 'bg-ink text-canvas'
+              }`}
+            >
+              Agent
+            </button>
+            <span className="ml-auto min-w-0 truncate text-[9.5px] text-silver">
+              {mode === 'exelyn' ? 'Exelyn Research' : `${modeName(mode)}${selected ? ` · ${selected.name}` : ''}`}
+            </span>
+          </div>
+          <div ref={scroller} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-elevated/40 p-3">
             {messages.length === 0 && (
               <div className="grid h-full place-items-center px-4 text-center">
                 <div>
@@ -274,7 +299,7 @@ export function AgentPage() {
             )}
           </div>
 
-          <div className="border-t border-hairline bg-surface p-2">
+          <div className="bg-surface p-2">
             <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto">
               {suggestions.map((suggestion) => (
                 <button
@@ -349,7 +374,7 @@ export function AgentPage() {
         </section>
       ) : (
         <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-surface shadow-card">
-          <div className="flex shrink-0 items-center justify-between border-b border-hairline px-3 py-2">
+          <div className="flex shrink-0 items-center justify-between px-3 py-2">
             <span className="truncate font-mono text-[10px] text-muted">
               {selected ? `${selected.id}/index.html` : 'index.html'}
             </span>

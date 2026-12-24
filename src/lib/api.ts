@@ -56,6 +56,12 @@ export function agentSocketUrl(): string {
   return `${scheme}://${window.location.host}/ws/agent`;
 }
 
+export function researchSocketUrl(): string {
+  if (isTauri) return `ws://127.0.0.1:${ENGINE_PORT}/ws/research`;
+  const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${window.location.host}/ws/research`;
+}
+
 export async function openExternal(url: string): Promise<void> {
   if (isTauri) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { agentSocketUrl, api, openExternal, previewUrl, saveExport } from './api';
+import { agentSocketUrl, researchSocketUrl, api, openExternal, previewUrl, saveExport } from './api';
 import { createZip } from './zip';
 import type {
   AgentConnection,
@@ -94,7 +94,9 @@ const DEFAULT_SETTINGS: Settings = {
 
 const chatKey = (id: string) => `exflow.chat.${id}`;
 const MODE_KEY = 'exflow.mode';
-const RESEARCH_KEY = 'research';
+const RESEARCH_KEY = 'chat';
+const roomKey = (mode: AgentMode, agent: AgentId, project: string | null) =>
+  mode === 'exelyn' ? RESEARCH_KEY : `agent.${agent}.${project ?? 'none'}`;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -261,7 +263,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [loginPending, notify]);
 
-  const conversationKey = mode === 'exelyn' ? RESEARCH_KEY : selectedId;
+  const conversationKey = roomKey(mode, agent, selectedId);
 
   useEffect(() => {
     void refreshTree(selectedId ?? undefined);
@@ -516,9 +518,8 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
   const clearChat = useCallback(() => {
     setMessages([]);
-    const key = mode === 'exelyn' ? RESEARCH_KEY : selectedId;
-    if (key) localStorage.removeItem(chatKey(key));
-  }, [selectedId, mode]);
+    localStorage.removeItem(chatKey(roomKey(mode, agent, selectedId)));
+  }, [selectedId, mode, agent]);
 
   const runPrompt = useCallback(
     async (prompt?: string) => {
@@ -535,21 +536,100 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
           .map((item) => ({ role: item.role === 'user' ? 'user' : 'assistant', content: item.text }));
         setDraft('');
         append({ role: 'user', text });
-        pushRun({ status: 'Menyiapkan jawaban…', tools: [] });
-        try {
-          const res = await api.post<ResearchReply>('/research', { question: text, messages: history });
-          append({
-            role: 'agent',
-            text: res.answer,
-            sources: res.sources,
-            meta: [res.provider, res.model, res.searched ? `cari ${res.search_engine}` : 'tanpa pencarian']
-              .filter(Boolean)
-              .join(' · '),
-          });
-        } catch (err) {
-          append({ role: 'system', text: errorText(err) });
-        }
-        pushRun(null);
+        pushRun({ status: 'Menyambung ke model…', tools: [] });
+
+        const replyId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        setMessages((prev) => [...prev, { id: replyId, role: 'agent', text: '', at: Date.now() }]);
+        const patchReply = (patch: Partial<ChatMessage> | ((item: ChatMessage) => Partial<ChatMessage>)) =>
+          setMessages((prev) =>
+            prev.map((item) =>
+              item.id === replyId
+                ? { ...item, ...(typeof patch === 'function' ? patch(item) : patch) }
+                : item,
+            ),
+          );
+
+        let settled = false;
+        let gotDelta = false;
+        const socket = new WebSocket(researchSocketUrl());
+        socketRef.current = socket;
+
+        const finish = () => {
+          settled = true;
+          socketRef.current = null;
+          pushRun(null);
+        };
+
+        const restFallback = async () => {
+          if (settled) return;
+          settled = true;
+          try {
+            socket.close();
+          } catch {
+            /* already closed */
+          }
+          try {
+            const res = await api.post<ResearchReply>('/research', { question: text, messages: history });
+            patchReply({
+              text: res.answer,
+              sources: res.sources,
+              meta: [res.provider, res.model, res.searched ? `cari ${res.search_engine}` : 'tanpa pencarian']
+                .filter(Boolean)
+                .join(' · '),
+            });
+          } catch (err) {
+            patchReply({ role: 'system', text: errorText(err) });
+          }
+          pushRun(null);
+        };
+
+        socket.onopen = () => socket.send(JSON.stringify({ question: text, messages: history }));
+
+        socket.onmessage = (event) => {
+          let data: { t?: string; text?: string; sources?: ChatMessage['sources']; model?: string; provider?: string; searched?: boolean; search_engine?: string };
+          try {
+            data = JSON.parse(String(event.data));
+          } catch {
+            return;
+          }
+          if (data.t === 'status') {
+            pushRun({ status: data.text ?? 'Menulis jawaban…', tools: [] });
+            return;
+          }
+          if (data.t === 'meta') {
+            if (data.sources?.length) patchReply({ sources: data.sources });
+            return;
+          }
+          if (data.t === 'delta') {
+            gotDelta = true;
+            const piece = data.text ?? '';
+            if (piece) patchReply((item) => ({ text: item.text + piece }));
+            return;
+          }
+          if (data.t === 'done') {
+            patchReply({
+              text: data.text || undefined,
+              meta: [data.provider, data.model, data.searched ? `cari ${data.search_engine}` : 'tanpa pencarian']
+                .filter(Boolean)
+                .join(' · '),
+            });
+            finish();
+            return;
+          }
+          if (data.t === 'error') {
+            if (gotDelta) {
+              patchReply((item) => ({ text: `${item.text}\n\n_${data.text ?? 'Koneksi terputus'}_` }));
+              finish();
+            } else {
+              void restFallback();
+            }
+          }
+        };
+
+        socket.onerror = () => void restFallback();
+        socket.onclose = () => {
+          if (!settled) void restFallback();
+        };
         return;
       }
       if (!selectedId) {

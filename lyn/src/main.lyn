@@ -970,6 +970,11 @@ fn call_chat_url(url: str, key: str, model: str, msgs: Json, max_tokens: int) ->
     json.set(body, "messages", msgs)
     json.set_bool(body, "stream", false)
     if max_tokens > 0 { json.set_int(body, "max_tokens", max_tokens) }
+    if url.contains("nvidia") {
+        let opts = json.object()
+        json.set_bool(opts, "enable_thinking", false)
+        json.set(body, "chat_template_kwargs", opts)
+    }
     let headers = auth_headers(key)
     match http.post(url, json.encode(body), headers) {
         ok(r) => {
@@ -1897,6 +1902,172 @@ fn h_research(req: Request) -> Response {
     return ok_json(encoded.slice(0, encoded.len() - 1) + r#","sources":"# + sources_json(found) + "}")
 }
 
+// ----------------------------------------------------- research (stream) ---
+let mut rs_buf: str = ""
+let mut rs_text: str = ""
+let mut rs_chunks: int = 0
+let mut rs_code: int = -1
+let mut rs_err: str = ""
+
+fn stream_line(ws: WebSocket, line: str) -> void {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("data:") { return }
+    let payload = trimmed.slice(5, trimmed.len()).trim()
+    if payload.len() == 0 || payload == "[DONE]" { return }
+    let doc = json.parse_or(payload, json.object())
+    let piece = json.get(doc, "choices.0.delta.content").unwrap_or("")
+    if piece.len() == 0 { return }
+    rs_text = rs_text + piece
+    let ev = json.object()
+    json.set_str(ev, "t", "delta")
+    json.set_str(ev, "text", piece)
+    ws.send(json.encode(ev))
+}
+
+fn stream_chunk(ws: WebSocket, chunk: str) -> bool {
+    rs_chunks = rs_chunks + 1
+    rs_buf = rs_buf + chunk
+    let mut guard = 0
+    while guard < 400 {
+        guard = guard + 1
+        let nl = rs_buf.index_of("\n")
+        if nl < 0 { break }
+        let line = rs_buf.slice(0, nl)
+        rs_buf = rs_buf.slice(nl + 1, rs_buf.len())
+        stream_line(ws, line)
+    }
+    return true
+}
+
+fn stream_worker(url: str, body: str, headers: Map<str, str>, ch: Channel<str>) -> int {
+    let r = http.stream_post(url, body, headers, |chunk: str| ch.send(chunk))
+    match r {
+        ok(code) => { let sent = ch.send("__CODE__" + code.to_str()) },
+        err(e) => { let sent = ch.send("__ERR__" + e) }
+    }
+    ch.close()
+    return 0
+}
+
+fn rs_event(ws: WebSocket, kind: str, text: str) -> void {
+    let o = json.object()
+    json.set_str(o, "t", kind)
+    json.set_str(o, "text", text)
+    ws.send(json.encode(o))
+}
+
+fn run_research_stream(ws: WebSocket, raw: str) -> int {
+    let req = json.parse_or(raw, json.object())
+    let question = jstr(req, "question").trim()
+    if question.len() == 0 {
+        rs_event(ws, "error", "Tulis pertanyaan dulu")
+        return 0
+    }
+    let history = json.get_list(req, "messages")
+    let mut searched = jbool(req, "search")
+    if !searched { searched = wants_search(question) }
+    let mut found: List<Json> = []
+    let mut engine_name = ""
+    if searched {
+        rs_event(ws, "status", "Mencari sumber terbaru…")
+        found = web_search(question)
+        engine_name = last_search_engine
+        if found.len() == 0 { searched = false }
+    }
+    let msgs = json.list()
+    json.push(msgs, chat_msg("system", research_system(searched, found)))
+    append_history(msgs, history)
+    json.push(msgs, chat_msg("user", question))
+
+    let meta = json.object()
+    json.set_str(meta, "t", "meta")
+    json.set(meta, "sources", json.parse_or(sources_json(found), json.list()))
+    json.set_bool(meta, "searched", searched)
+    json.set_str(meta, "search_engine", engine_name)
+    ws.send(json.encode(meta))
+    rs_event(ws, "status", "Menulis jawaban…")
+
+    rs_buf = ""
+    rs_text = ""
+    rs_chunks = 0
+    rs_code = -1
+    rs_err = ""
+    let mut model = ""
+    let mut provider = ""
+    let key = nvidia_key()
+    if key.len() > 0 {
+        let base = env_or("NVIDIA_BASE", "https://integrate.api.nvidia.com/v1")
+        let candidate = nvidia_models()[0]
+        let body = json.object()
+        json.set_str(body, "model", candidate)
+        json.set(body, "messages", msgs)
+        json.set_bool(body, "stream", true)
+        json.set_int(body, "max_tokens", 1200)
+        let opts = json.object()
+        json.set_bool(opts, "enable_thinking", false)
+        json.set(body, "chat_template_kwargs", opts)
+        let mut headers = auth_headers(key)
+        headers.set("Accept", "text/event-stream")
+        let ch: Channel<str> = chan(256)
+        let task = spawn(|| stream_worker(base + "/chat/completions", json.encode(body), headers, ch))
+        let mut open = true
+        while open {
+            match ch.recv() {
+                none => { open = false },
+                some(chunk) => {
+                    if chunk.starts_with("__CODE__") {
+                        rs_code = chunk.slice(8, chunk.len()).to_int()
+                    } else if chunk.starts_with("__ERR__") {
+                        rs_err = chunk.slice(7, chunk.len())
+                    } else {
+                        stream_chunk(ws, chunk)
+                    }
+                }
+            }
+        }
+        let joined = await(task)
+        if rs_text.len() > 0 {
+            model = candidate
+            provider = "nvidia"
+        }
+    }
+    if rs_text.len() == 0 {
+        let mut res = err_json("Model riset belum menjawab")
+        if key.len() > 0 { res = nvidia_complete(msgs, 1200) }
+        if !jbool(res, "ok") {
+            let c = load_conf()
+            let fallback = chat_complete(c, msgs, 1200)
+            if jbool(fallback, "ok") {
+                json.set_str(fallback, "provider", conf_provider(c) + " (fallback)")
+                res = fallback
+            } else if key.len() == 0 {
+                res = fallback
+            }
+        }
+        if !jbool(res, "ok") {
+            rs_event(ws, "error", jstr(res, "error"))
+            return 0
+        }
+        let content = jstr(res, "content")
+        rs_text = content
+        model = jstr(res, "model")
+        provider = jstr(res, "provider")
+        let ev = json.object()
+        json.set_str(ev, "t", "delta")
+        json.set_str(ev, "text", content)
+        ws.send(json.encode(ev))
+    }
+    let done = json.object()
+    json.set_str(done, "t", "done")
+    json.set_str(done, "text", rs_text)
+    json.set_str(done, "model", model)
+    json.set_str(done, "provider", provider)
+    json.set_bool(done, "searched", searched)
+    json.set_str(done, "search_engine", engine_name)
+    ws.send(json.encode(done))
+    return 0
+}
+
 // -------------------------------------------------------------- handlers ---
 fn h_landing(req: Request) -> Response {
     return http.text(200, APP_NAME + " engine (" + ENGINE + ") aktif.\n")
@@ -2190,7 +2361,7 @@ fn main() -> int {
     let port = io.env("EXFLOW_PORT").unwrap_or("12001").to_int()
     active_port = port
     load_dotenv()
-    http.set_timeout(180000)
+    http.set_timeout(60000)
     let srv = http.server()
     srv.get("/", h_landing)
     srv.static("/preview/", WORKSPACE)
@@ -2223,6 +2394,7 @@ fn main() -> int {
     srv.get("/api/progress", h_progress_get)
     srv.post("/api/progress", h_progress_save)
     srv.ws("/ws/agent", |ws: WebSocket, msg: str| { let handled = run_agent(ws, msg) })
+    srv.ws("/ws/research", |ws: WebSocket, msg: str| { let handled = run_research_stream(ws, msg) })
     io.println("ExFlow engine (" + ENGINE + ") listening on 127.0.0.1:" + port.to_str())
     let started = http.serve(srv, port)
     match started {

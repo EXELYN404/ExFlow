@@ -37,7 +37,7 @@ function TabBar({
 }) {
   return (
     <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),10px)]">
-      <div className="pointer-events-auto flex w-full max-w-[420px] items-center gap-1 rounded-[22px] border border-white/10 glass-nav p-1.5 shadow-pill">
+      <div className="pointer-events-auto flex w-full max-w-[420px] items-center gap-1 rounded-[22px] glass-nav p-1.5 shadow-pill">
         {TABS.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -82,7 +82,7 @@ function Shell() {
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
-      <header className="glass-bar z-40 shrink-0 border-b border-white/10 pt-[env(safe-area-inset-top)]">
+      <header className="glass-bar z-40 shrink-0 pt-[env(safe-area-inset-top)]">
         <div className="flex h-[58px] items-center gap-3 px-4 lg:px-6">
           <BrandMark size={30} />
           <div className="min-w-0 flex-1">
@@ -110,7 +110,7 @@ function Shell() {
 
       <main className="relative min-h-0 flex-1">
         {wide ? (
-          <div className="grid h-full grid-cols-3 divide-x divide-hairline bg-canvas">
+          <div className="grid h-full grid-cols-3 gap-1 bg-canvas">
             <div className="min-h-0 overflow-y-auto">
               <KelasPage />
             </div>

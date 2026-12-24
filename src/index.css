@@ -71,6 +71,12 @@
     outline: none;
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
   }
+
+  /* Text fields show focus through their fill, never an outline box. */
+  input:focus-visible,
+  textarea:focus-visible {
+    box-shadow: none;
+  }
 }
 
 @media (max-height: 720px) and (max-width: 1023px) {
