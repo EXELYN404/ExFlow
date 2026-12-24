@@ -881,7 +881,6 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "error", "Model belum tersedia untuk rute ini.")
         return 0
     }
-    let headers = auth_headers(key)
     let msgs = json.list()
     json.push(msgs, chat_msg("system", system_prompt(agent, id)))
     json.push(msgs, chat_msg("user", prompt))
@@ -889,56 +888,32 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
     let mut touched = 0
     for round in 0..MAX_ROUNDS {
         agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + ")")
-        let body = json.object()
-        json.set_str(body, "model", model)
-        json.set(body, "messages", msgs)
-        json.set_bool(body, "stream", false)
-        let res = http.post(base + "/chat/completions", json.encode(body), headers)
-        let mut failed = false
-        match res {
-            err(e) => {
-                agent_event(ws, "error", "Gagal menghubungi provider: " + e)
-                failed = true
-            },
-            ok(r) => {
-                let status = r.status()
-                if status != 200 {
-                    let text = r.text()
-                    let short = if text.len() > 300 { text.slice(0, 300) + "..." } else { text }
-                    let hint = if status == 429 {
-                        "Kuota rute gratis untuk " + agent_label(agent) + " habis. Sambungkan akun lewat tombol di baris agen lalu ulangi. "
-                    } else {
-                        ""
-                    }
-                    agent_event(ws, "error", hint + "Provider menolak permintaan (HTTP " + status.to_str() + "): " + short)
-                    failed = true
-                } else {
-                    let parsed = json.parse_or(r.text(), json.object())
-                    let content = json.get(parsed, "choices.0.message.content").unwrap_or("").trim()
-                    if content.len() == 0 {
-                        agent_event(ws, "error", "Model mengembalikan jawaban kosong")
-                        failed = true
-                    } else {
-                        json.push(msgs, chat_msg("assistant", content))
-                        agent_event(ws, "message", content)
-                        let run = exec_tools(ws, id, content)
-                        let count = jint(run, "count")
-                        touched = touched + count
-                        if count == 0 {
-                            touch_project(id, true)
-                            agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
-                            return 0
-                        }
-                        json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
-                    }
-                }
+        let res = chat_complete(conf, msgs, 0)
+        if !jbool(res, "ok") {
+            let status = jint(res, "status")
+            let raw = jstr(res, "error")
+            let short = if raw.len() > 300 { raw.slice(0, 300) + "..." } else { raw }
+            let mut hint = ""
+            if status == 429 || status == 402 {
+                hint = "Rute gratis sedang dibatasi provider (satu permintaan per beberapa detik, dan agen butuh beberapa langkah). Sambungkan akun lewat tombol di baris agen untuk agen penuh. "
             }
-        }
-        if failed {
+            agent_event(ws, "error", hint + "Provider menolak permintaan: " + short)
             touch_project(id, true)
             agent_event(ws, "done", "Berhenti karena error.")
             return 0
         }
+        let content = jstr(res, "content").trim()
+        json.push(msgs, chat_msg("assistant", content))
+        agent_event(ws, "message", content)
+        let run = exec_tools(ws, id, content)
+        let count = jint(run, "count")
+        touched = touched + count
+        if count == 0 {
+            touch_project(id, true)
+            agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
+            return 0
+        }
+        json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
     }
     touch_project(id, true)
     agent_event(ws, "done", "Batas " + MAX_ROUNDS.to_str() + " langkah tercapai. " + touched.to_str() + " file berubah.")
@@ -1038,6 +1013,9 @@ fn env_or(k: str, d: str) -> str {
 
 fn free_base() -> str { return env_or("EXFLOW_FREE_BASE", "https://opencode.ai/zen/v1") }
 fn free_model() -> str { return env_or("EXFLOW_FREE_MODEL", "big-pickle") }
+
+// Optional server-side key for the shared free gateway; never shipped to the client.
+fn free_key() -> str { return io.env("EXFLOW_FREE_KEY").unwrap_or("").trim() }
 
 fn candidate_models(c: Json) -> List<str> {
     let mut out: List<str> = []
@@ -1142,7 +1120,8 @@ fn free_fallbacks() -> List<str> {
 fn chat_complete(c: Json, msgs: Json, max_tokens: int) -> Json {
     let base = base_for(c)
     if base.len() == 0 { return err_json("Rute model belum diatur") }
-    let key = key_for(c)
+    let mut key = key_for(c)
+    if key.len() == 0 && conf_provider(c) == "free" { key = free_key() }
     let models = candidate_models(c)
     if models.len() == 0 { return err_json("Model belum dipilih") }
     let mut last = err_json("Model tidak menjawab")
@@ -2576,44 +2555,28 @@ fn h_settings_test(req: Request) -> Response {
     if base.len() == 0 { return fail(400, "no_base", "Rute model belum diatur") }
     let model = model_for(c)
     if model.len() == 0 { return fail(400, "no_model", "Model belum tersedia untuk rute ini") }
-    let headers = auth_headers(key)
-    let body = json.object()
-    json.set_str(body, "model", model)
     let msgs = json.list()
     json.push(msgs, chat_msg("user", "ping"))
-    json.set(body, "messages", msgs)
-    json.set_int(body, "max_tokens", 1)
-    json.set_bool(body, "stream", false)
-    match http.post(base + "/chat/completions", json.encode(body), headers) {
-        ok(r) => {
-            let status = r.status()
-            let text = r.text()
-            if status == 200 {
-                json.set_bool(c, "test_ok", true)
-                json.set_str(c, "test_error", "")
-                json.set_int(c, "test_at", time.now_ms())
-                let saved = save_conf(c)
-                let o = json.object()
-                json.set_bool(o, "ok", true)
-                json.set_str(o, "message", "Kunci valid. " + model + " menjawab.")
-                return ok_json(json.encode(o))
-            }
-            let short = if text.len() > 300 { text.slice(0, 300) + "..." } else { text }
-            let err_text = "HTTP " + status.to_str() + ": " + short
-            json.set_bool(c, "test_ok", false)
-            json.set_str(c, "test_error", err_text)
-            json.set_int(c, "test_at", time.now_ms())
-            let saved = save_conf(c)
-            return fail(502, "provider_error", err_text)
-        },
-        err(e) => {
-            json.set_bool(c, "test_ok", false)
-            json.set_str(c, "test_error", e)
-            json.set_int(c, "test_at", time.now_ms())
-            let saved = save_conf(c)
-            return fail(502, "network_error", "Tidak bisa menghubungi provider: " + e)
-        }
+    let res = chat_complete(c, msgs, 1)
+    if jbool(res, "ok") {
+        json.set_bool(c, "test_ok", true)
+        json.set_str(c, "test_error", "")
+        json.set_int(c, "test_at", time.now_ms())
+        let saved = save_conf(c)
+        let o = json.object()
+        json.set_bool(o, "ok", true)
+        json.set_str(o, "message", "Rute menjawab lewat " + jstr(res, "provider") + " (" + jstr(res, "model") + ").")
+        return ok_json(json.encode(o))
     }
+    let status = jint(res, "status")
+    let raw = jstr(res, "error")
+    let short = if raw.len() > 300 { raw.slice(0, 300) + "..." } else { raw }
+    let err_text = if status > 0 { "HTTP " + status.to_str() + ": " + short } else { short }
+    json.set_bool(c, "test_ok", false)
+    json.set_str(c, "test_error", err_text)
+    json.set_int(c, "test_at", time.now_ms())
+    let saved = save_conf(c)
+    return fail(502, "provider_error", err_text)
 }
 
 fn h_models(req: Request) -> Response {

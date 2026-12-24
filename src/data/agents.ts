@@ -29,7 +29,7 @@ export const AGENTS: AgentMeta[] = [
       methods: [],
       free: {
         label: 'Kilo Auto Free',
-        hint: 'Rute gratis ExFlow: langsung pakai tanpa login dan tanpa kartu kredit.',
+        hint: 'Rute gratis ExFlow: tanpa login. Kuota bersama, bisa dibatasi provider.',
       },
     },
   },
@@ -46,7 +46,7 @@ export const AGENTS: AgentMeta[] = [
       methods: ['google', 'github'],
       free: {
         label: 'OpenCode Zen Free',
-        hint: 'Rute gratis ExFlow: langsung pakai tanpa login.',
+        hint: 'Rute gratis ExFlow: tanpa login. Kuota bersama, bisa dibatasi provider.',
       },
     },
   },
@@ -63,7 +63,7 @@ export const AGENTS: AgentMeta[] = [
       methods: ['github'],
       free: {
         label: 'Rute gratis',
-        hint: 'Kuota bersama ExFlow, tanpa login.',
+        hint: 'Kuota bersama ExFlow, tanpa login. Bisa dibatasi provider.',
       },
     },
   },

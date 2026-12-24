@@ -63,6 +63,13 @@ Engine memilih rute model secara otomatis:
 | 2 | Mode gratis bawaan (`EXFLOW_FREE_BASE`, default OpenCode Zen) | tanpa syarat |
 | 3 | Rute gratis cadangan (`EXFLOW_FREE_FALLBACKS`) | tanpa syarat |
 
+Kedua rute gratis bersifat best-effort: OpenCode Zen sekarang menolak pemakaian
+anonim (HTTP 429 `FreeUsageLimitError`) dan rute cadangan Pollinations membatasi
+1 permintaan per 45 detik per jaringan. Cukup untuk uji cepat, tidak cukup untuk
+agen 5 langkah. Untuk pemakaian nyata sambungkan akun/kunci. Kalau operator punya
+gateway sendiri, isi `EXFLOW_FREE_BASE` + `EXFLOW_FREE_MODEL` + `EXFLOW_FREE_KEY`
+(kunci hanya di sisi engine, tidak pernah dikirim ke aplikasi).
+
 Pencarian web Exelyn Research memakai Tavily bila `TAVILY_API_KEY` diisi, lalu
 SearXNG bila `EXFLOW_SEARX_BASE` diisi, lalu Bing RSS, lalu DuckDuckGo. Hasil
 yang tidak relevan dibuang; kalau tidak ada yang lolos, jawaban tampil tanpa
