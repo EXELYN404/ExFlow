@@ -115,8 +115,12 @@ function Shell() {
   };
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void runCheck(true), 1800);
-    return () => window.clearTimeout(timer);
+    const first = window.setTimeout(() => void runCheck(true), 1800);
+    const repeat = window.setInterval(() => void runCheck(true), 30 * 60 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(repeat);
+    };
   }, []);
 
   useEffect(() => {
