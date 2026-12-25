@@ -49,6 +49,12 @@ jobs:
 
       - run: npm ci
 
+      - name: Guard against conditional hooks
+        run: node scripts/check-hook-order.mjs
+
+      - name: Guard the engine CA bundle path
+        run: node scripts/check-engine-ca.mjs
+
       - name: Build Lyn compiler
         run: |
           git clone --depth 1 https://github.com/Exelyn-Research/lyn-lang.git .lyn-toolchain

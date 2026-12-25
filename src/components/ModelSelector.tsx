@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Cpu } from 'lucide-react';
 import { Sheet } from './Ui';
 import type { ModelEntry, ModelGroup } from '../lib/types';
 
@@ -37,7 +37,7 @@ export function ModelPill({ model, onClick }: { model: ModelEntry | undefined; o
       onClick={onClick}
       className="flex min-w-0 items-center gap-1.5 rounded-full bg-elevated px-2.5 py-1 text-[10.5px] font-medium text-ink transition active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/15"
     >
-      <Sparkles size={10} className="shrink-0 text-muted" />
+      <Cpu size={10} className="shrink-0 text-muted" />
       <span className="truncate">{model?.name ?? 'Pilih model'}</span>
       {model?.is_free && <FreeBadge small />}
       <ChevronDown size={10} className="shrink-0 text-muted" />

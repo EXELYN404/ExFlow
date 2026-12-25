@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "skills": [
+    {
+      "name": "unslop",
+      "title": "Unslop — desain antarmuka",
+      "credit": "Damir Sokolovsky (@heydamir), CC BY 4.0",
+      "when": "Setiap kali menulis atau merapikan UI: landing page, dashboard, aplikasi web, komponen React/Tailwind/HTML/CSS.",
+      "files": "SKILL.md, references/signs.md, references/tokens.md, references/visuals.md, references/effects.md, references/refs.md, references/rtl.md, references/cjk.md, LICENSE"
+    }
+  ]
+}

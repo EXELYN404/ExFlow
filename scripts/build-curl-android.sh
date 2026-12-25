@@ -9,6 +9,12 @@ ABI="${1:-arm64-v8a}"
 MBEDTLS_VERSION=3.6.2
 CURL_VERSION=8.11.1
 
+# libcurl only reads a CA bundle from the path compiled into it (the
+# CURL_CA_BUNDLE env var is a curl-tool feature), and Android ships no system
+# store, so bake in the file the host writes at startup.
+IDENTIFIER="$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['identifier'])")"
+CA_BUNDLE_PATH="/data/data/$IDENTIFIER/files/$IDENTIFIER/cacert.pem"
+
 DEPS="$PWD/build/android-deps/$ABI"
 SRC="$PWD/build/android-src"
 mkdir -p "$DEPS" "$SRC"
@@ -46,6 +52,7 @@ cmake -S "$SRC/curl" -B "$SRC/curl-build-$ABI" "${CMAKE_FLAGS[@]}" \
   -DBUILD_CURL_EXE=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
   -DCURL_USE_MBEDTLS=ON -DCURL_ENABLE_SSL=ON -DUSE_LIBPSL=OFF -DUSE_NGHTTP2=OFF \
   -DUSE_LIBIDN2=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_DISABLE_LDAP=ON \
+  -DCURL_CA_BUNDLE="$CA_BUNDLE_PATH" -DCURL_CA_PATH=none \
   -DMBEDTLS_INCLUDE_DIR="$DEPS/include" \
   -DMBEDTLS_LIBRARY="$DEPS/lib/libmbedtls.a" \
   -DMBEDX509_LIBRARY="$DEPS/lib/libmbedx509.a" \

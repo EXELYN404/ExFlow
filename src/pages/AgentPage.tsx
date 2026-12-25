@@ -15,7 +15,7 @@ import {
   LogIn,
   KeyRound,
   Square,
-  Wand2,
+  SquareTerminal,
 } from 'lucide-react';
 import { AGENTS, agentMeta } from '../data/agents';
 import { isTauri } from '../lib/api';
@@ -326,7 +326,7 @@ export function AgentPage() {
                   {mode === 'exelyn' ? (
                     <Terminal size={20} className="mx-auto text-ink" strokeWidth={1.8} />
                   ) : (
-                    <Wand2 size={18} className="mx-auto text-silver" />
+                    <SquareTerminal size={18} className="mx-auto text-silver" />
                   )}
                   <p className="mt-2 text-[12px] font-medium text-ink">
                     {mode === 'exelyn' ? 'Tanya apa saja soal kode' : 'Belum ada percakapan'}

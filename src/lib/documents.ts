@@ -1,12 +1,14 @@
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
-import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 
 export type DocKind = 'pdf' | 'xlsx' | 'docx' | 'csv';
 
 export interface DocBlock {
-  type?: 'heading' | 'text' | 'bullet';
-  text: string;
+  type?: 'heading' | 'text' | 'bullet' | 'separator' | 'table';
+  text?: string;
+  headers?: string[];
+  rows?: (string | number)[][];
 }
 
 export interface DocSheet {
@@ -30,6 +32,9 @@ export const MIME: Record<DocKind, string> = {
 };
 
 const BLOCK = /```(?:exflow[-_]doc|exflow|json)[ \t]*\n([\s\S]*?)```/g;
+// Tool calls are machine instructions, never chat prose.
+const TOOL = /<tool[\s\S]*?<\/tool>/g;
+const TOOL_OPEN = /<tool[^>]*>[\s\S]*$/;
 
 export function parseDocuments(text: string): { specs: DocSpec[]; text: string } {
   const specs: DocSpec[] = [];
@@ -43,7 +48,7 @@ export function parseDocuments(text: string): { specs: DocSpec[]; text: string }
     }
     return '';
   });
-  return { specs, text: stripped.replace(/\n{3,}/g, '\n\n').trim() };
+  return { specs, text: stripped.replace(TOOL, '').replace(TOOL_OPEN, '').replace(/\n{3,}/g, '\n\n').trim() };
 }
 
 export function fileName(spec: DocSpec): string {
@@ -54,6 +59,12 @@ export function fileName(spec: DocSpec): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'dokumen';
   return `${slug}.${spec.kind}`;
+}
+
+function cells(block: DocBlock): string[][] {
+  const rows = (block.rows ?? []).map((row) => (Array.isArray(row) ? row : [row]).map((cell) => String(cell ?? '')));
+  const headers = (block.headers ?? []).map((cell) => String(cell ?? ''));
+  return headers.length ? [headers, ...rows] : rows;
 }
 
 function blocksOf(spec: DocSpec): DocBlock[] {
@@ -78,13 +89,51 @@ async function pdf(spec: DocSpec): Promise<Blob> {
   doc.line(margin, y, width - margin, y);
   y += 22;
   for (const block of blocksOf(spec)) {
+    const bottom = () => doc.internal.pageSize.getHeight() - margin;
+    if (block.type === 'separator') {
+      y += 4;
+      doc.setDrawColor(220);
+      doc.line(margin, y, width - margin, y);
+      y += 16;
+      continue;
+    }
+    if (block.type === 'table') {
+      const rows = cells(block);
+      if (!rows.length) continue;
+      const columns = Math.max(...rows.map((row) => row.length));
+      const columnWidth = (width - margin * 2) / columns;
+      const rowHeight = 18;
+      rows.forEach((row, index) => {
+        if (y + rowHeight > bottom()) {
+          doc.addPage();
+          y = margin;
+        }
+        if (index === 0 && block.headers?.length) {
+          doc.setFillColor(244, 244, 246);
+          doc.rect(margin, y - 12, width - margin * 2, rowHeight, 'F');
+        }
+        doc.setFont('helvetica', index === 0 && block.headers?.length ? 'bold' : 'normal');
+        doc.setFontSize(9.5);
+        row.forEach((cell, column) => {
+          const text = doc.splitTextToSize(cell, columnWidth - 10)[0] ?? '';
+          doc.text(text, margin + column * columnWidth + 4, y);
+        });
+        y += rowHeight;
+      });
+      doc.setDrawColor(225);
+      doc.line(margin, y - 14, width - margin, y - 14);
+      y += 10;
+      continue;
+    }
+    const text = block.text ?? '';
+    if (!text.trim()) continue;
     const bullet = block.type === 'bullet';
     doc.setFont('helvetica', block.type === 'heading' ? 'bold' : 'normal');
     doc.setFontSize(block.type === 'heading' ? 13 : 11);
     const indent = bullet ? margin + 14 : margin;
-    const lines = doc.splitTextToSize(`${bullet ? '•  ' : ''}${block.text}`, width - margin * 2 - (bullet ? 14 : 0));
+    const lines = doc.splitTextToSize(`${bullet ? '•  ' : ''}${text}`, width - margin * 2 - (bullet ? 14 : 0));
     for (const line of lines) {
-      if (y > doc.internal.pageSize.getHeight() - margin) {
+      if (y > bottom()) {
         doc.addPage();
         y = margin;
       }
@@ -112,16 +161,44 @@ async function sheetBlob(spec: DocSpec, bookType: 'xlsx' | 'csv'): Promise<Blob>
 }
 
 async function word(spec: DocSpec): Promise<Blob> {
-  const children = [
+  const children: (Paragraph | Table)[] = [
     new Paragraph({ text: spec.title || 'Dokumen', heading: HeadingLevel.HEADING_1 }),
-    ...blocksOf(spec).map((block) =>
+  ];
+  for (const block of blocksOf(spec)) {
+    if (block.type === 'table') {
+      const rows = cells(block);
+      if (!rows.length) continue;
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: rows.map(
+            (row, index) =>
+              new TableRow({
+                tableHeader: index === 0 && Boolean(block.headers?.length),
+                children: row.map(
+                  (cell) =>
+                    new TableCell({
+                      shading: index === 0 && block.headers?.length ? { fill: 'F4F4F6' } : undefined,
+                      children: [new Paragraph({ children: [new TextRun({ text: cell, bold: index === 0 && Boolean(block.headers?.length), size: 20 })] })],
+                    }),
+                ),
+              }),
+          ),
+        }),
+      );
+      children.push(new Paragraph({ text: '' }));
+      continue;
+    }
+    const text = block.text ?? '';
+    if (!text.trim()) continue;
+    children.push(
       new Paragraph({
         heading: block.type === 'heading' ? HeadingLevel.HEADING_2 : undefined,
         bullet: block.type === 'bullet' ? { level: 0 } : undefined,
-        children: [new TextRun({ text: block.text, size: block.type === 'heading' ? 26 : 22 })],
+        children: [new TextRun({ text, size: block.type === 'heading' ? 26 : 22 })],
       }),
-    ),
-  ];
+    );
+  }
   return Packer.toBlob(new Document({ sections: [{ children }] }));
 }
 

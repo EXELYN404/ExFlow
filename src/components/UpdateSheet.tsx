@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Download, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Download, Loader2, ShieldCheck } from 'lucide-react';
 import { BrandMark } from './Logos';
 import {
   canSelfUpdate,
@@ -110,7 +110,7 @@ export function UpdateDialog({
             </div>
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-silver">
-                <Sparkles size={11} /> Pembaruan ExFlow
+                Pembaruan ExFlow
               </p>
               <h2 className="mt-1 text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink">
                 Versi {info.latest} siap dipasang

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, FolderKanban, GraduationCap, Info, Package, RefreshCw, Users, Wand2 } from 'lucide-react';
+import { ArrowUpRight, FolderKanban, GraduationCap, Info, Package, RefreshCw, SquareTerminal, Users } from 'lucide-react';
 import { ExFlowProvider, useExFlow } from './lib/store';
 import { KelasPage } from './pages/KelasPage';
 import { ProjekPage } from './pages/ProjekPage';
@@ -23,7 +23,7 @@ type Tab = 'kelas' | 'proyek' | 'agent' | 'ruang';
 const TABS: { id: Tab; label: string; icon: typeof GraduationCap }[] = [
   { id: 'kelas', label: 'Kelas', icon: GraduationCap },
   { id: 'proyek', label: 'Proyek', icon: FolderKanban },
-  { id: 'agent', label: 'Agent', icon: Wand2 },
+  { id: 'agent', label: 'Agent', icon: SquareTerminal },
   { id: 'ruang', label: 'Ruang', icon: Users },
 ];
 

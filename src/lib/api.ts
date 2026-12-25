@@ -48,6 +48,17 @@ export const api = {
   del: <T>(path: string) => call<T>('DELETE', path),
 };
 
+/** Address other devices on the same network can use; empty outside the APK. */
+export async function lanAddress(): Promise<string> {
+  if (!isTauri) return '';
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return (await invoke<string | null>('lan_address')) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export const previewUrl = (id: string) => `${engineOrigin()}/preview/${id}/index.html`;
 
 export function agentSocketUrl(): string {

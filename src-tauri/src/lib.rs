@@ -71,6 +71,39 @@ fn android_engine_path() -> Option<std::path::PathBuf> {
     None
 }
 
+/// Mozilla root bundle. libcurl trusts only the file compiled into it, and
+/// Android has no system store, so the engine is built with this path.
+const CA_BUNDLE: &str = include_str!("../cacert.pem");
+
+fn write_ca_bundle(path: &std::path::Path) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let current = std::fs::metadata(path).map(|meta| meta.len() as usize).unwrap_or(0);
+    if current != CA_BUNDLE.len() {
+        let _ = std::fs::write(path, CA_BUNDLE);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn engine_ca_bundle(app: &AppHandle) -> std::path::PathBuf {
+    let id = app.config().identifier.clone();
+    std::path::Path::new("/data/data").join(&id).join("files").join(&id).join("cacert.pem")
+}
+
+fn ensure_ca_bundle(_app: &AppHandle, data_dir: &std::path::Path) -> std::path::PathBuf {
+    let local = data_dir.join("cacert.pem");
+    write_ca_bundle(&local);
+    #[cfg(target_os = "android")]
+    {
+        let baked = engine_ca_bundle(_app);
+        write_ca_bundle(&baked);
+        return baked;
+    }
+    #[cfg(not(target_os = "android"))]
+    local
+}
+
 fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>) -> Result<(), String> {
     if engine_up() {
         return Ok(());
@@ -98,8 +131,11 @@ fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>
         .sidecar("exflow-server")
         .map_err(|e| format!("sidecar missing: {e}"))?;
 
-    let sidecar = engine.current_dir(data_dir);
+    let sidecar = engine.current_dir(&data_dir);
 
+    let ca = ensure_ca_bundle(app, &data_dir);
+    println!("engine ca bundle: {} ({} bytes)", ca.display(), CA_BUNDLE.len());
+    let sidecar = sidecar.env("HOME", data_dir.to_string_lossy().to_string());
     let sidecar = match public_url {
         Some(url) if !url.is_empty() => sidecar.env("EXFLOW_PUBLIC_URL", url),
         _ => sidecar,
@@ -163,6 +199,25 @@ fn ensure_ui_assets(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(target)
 }
 
+/// Copies the bundled skill library into app data so the engine can read it
+/// with `read_skill` for every agent. Re-copies when the bundled version moves.
+fn ensure_skill_assets(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let target = data_dir.join("skills");
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let source = resources.join("skills");
+    if !source.exists() {
+        return Ok(target);
+    }
+    let bundled = std::fs::read_to_string(source.join("VERSION")).unwrap_or_default();
+    let installed = std::fs::read_to_string(target.join("VERSION")).unwrap_or_default();
+    if !bundled.is_empty() && bundled == installed {
+        return Ok(target);
+    }
+    copy_dir(&source, &target)?;
+    Ok(target)
+}
+
 /// Opens a Cloudflare quick tunnel for host mode and returns the public URL.
 fn cloudflared_url() -> &'static str {
     if cfg!(windows) {
@@ -195,6 +250,19 @@ fn download_cloudflared(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
     }
     Ok(path)
+}
+
+/// IPv4 address other devices on the same network can use to reach the engine.
+#[tauri::command]
+fn lan_address() -> Option<String> {
+    use std::net::UdpSocket;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(ip.to_string())
 }
 
 #[tauri::command]
@@ -414,6 +482,7 @@ pub fn run() {
         .manage(TunnelState::default())
         .invoke_handler(tauri::generate_handler![
             lyn_request,
+            lan_address,
             engine_ready,
             start_engine,
             host_mode_start,
@@ -427,6 +496,9 @@ pub fn run() {
         .setup(|app| {
             if engine_up() {
                 return Ok(());
+            }
+            if let Err(err) = ensure_skill_assets(app.handle()) {
+                eprintln!("ExFlow skills not installed: {err}");
             }
             let state = app.state::<EngineState>();
             if let Err(err) = start_engine(app.handle().clone(), state) {

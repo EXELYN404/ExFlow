@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { api, isTauri } from '../lib/api';
+import { api, isTauri, lanAddress } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
 import { DocumentCard } from '../components/DocumentCard';
 import { parseDocuments } from '../lib/documents';
@@ -20,7 +20,7 @@ import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
 import { RichText } from '../components/Code';
-import { Segmented } from '../components/Ui';
+import { Segmented, Sheet } from '../components/Ui';
 import type { AgentId } from '../lib/types';
 
 type Role = 'owner' | 'member' | 'viewer';
@@ -124,6 +124,11 @@ function AgentBubble({ message }: { message: RoomMessage }) {
           {message.content ? (
             <div className="text-[12.5px] leading-relaxed text-ink">
               <RichText text={documents.text} />
+              {!documents.text && !documents.specs.length && (
+                <p className="text-[12px] text-muted">
+                  {message.status === 'error' ? 'Berhenti sebelum menulis balasan.' : 'Menulis file lewat alat agen.'}
+                </p>
+              )}
               {documents.specs.map((spec, index) => (
                 <DocumentCard key={`${spec.kind}-${index}`} spec={spec} />
               ))}
@@ -141,7 +146,11 @@ function AgentBubble({ message }: { message: RoomMessage }) {
             </p>
           )}
 
-          {!busy && message.thinking_log && (
+          {!busy && (message.status === 'cancelled' || message.status === 'error') && message.thinking_log && (
+            <p className="mt-1.5 text-[10.5px] text-muted">{message.thinking_log}</p>
+          )}
+
+          {!busy && message.thinking_log && message.status !== 'cancelled' && message.status !== 'error' && (
             <div className="mt-1.5">
               <button
                 type="button"
@@ -152,7 +161,7 @@ function AgentBubble({ message }: { message: RoomMessage }) {
                   size={11}
                   className={`transition ${open ? 'rotate-180' : ''}`}
                 />
-                {message.status === 'error' ? 'Kenapa berhenti' : 'Proses berpikir'}
+                Proses berpikir
               </button>
               {open && (
                 <p className="mt-1 whitespace-pre-wrap rounded-[10px] bg-elevated px-2.5 py-2 text-[10.5px] leading-relaxed text-muted">
@@ -191,6 +200,8 @@ export function RuangPage() {
   const [code, setCode] = useState('');
   const [mode, setMode] = useState<'lan' | 'tunnel'>('lan');
   const [projectId, setProjectId] = useState(selected?.id ?? '');
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [lan, setLan] = useState('');
   const [roomName, setRoomName] = useState('');
   const [text, setText] = useState('');
   const [asAgent, setAsAgent] = useState(true);
@@ -202,6 +213,71 @@ export function RuangPage() {
   const [copied, setCopied] = useState('');
   const scroller = useRef<HTMLDivElement | null>(null);
 
+  const target = projects.find((project) => project.id === projectId) ?? selected ?? projects[0] ?? null;
+  // Android builds have no cloudflared binary, so the tunnel switch would lie.
+  const canTunnel = !/Android/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    if (!projectId && target) setProjectId(target.id);
+  }, [projectId, target]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let live = true;
+    void lanAddress().then((value) => {
+      if (live) setLan(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [previewError, setPreviewError] = useState('');
+  const [published, setPublished] = useState('');
+  const previewRef = useRef<HTMLIFrameElement>(null);
+  const [previewDoc, setPreviewDoc] = useState('');
+
+  // The engine serves the preview from another origin inside the APK, so the app
+  // loads the HTML itself and injects a reporter before rendering it inline.
+  useEffect(() => {
+    if (right !== 'preview' || !data?.room.project_id) return;
+    let cancelled = false;
+    const origin = isTauri ? 'http://127.0.0.1:12001' : '';
+    const base = `${origin}/preview/${data.room.project_id}/index.html`;
+    const baseTag = `<base href="${origin}/preview/${data.room.project_id}/">`;
+    void fetch(base)
+      .then((res) => res.text())
+      .then((html) => {
+        if (cancelled) return;
+        const reporter = `<script>
+(function () {
+  var send = function (kind, message) {
+    try { parent.postMessage({ exflow: 'preview-error', kind: kind, message: String(message).slice(0, 600) }, '*'); } catch (e) {}
+  };
+  window.onerror = function (m, f, l) { send('error', m + ' @ ' + f + ':' + l); };
+  window.addEventListener('unhandledrejection', function (e) { send('promise', e.reason); });
+  var original = console.error;
+  console.error = function () { send('console', Array.prototype.join.call(arguments, ' ')); original.apply(console, arguments); };
+})();
+</script>`;
+        const injected = baseTag + reporter;
+        setPreviewDoc(html.includes('</head>') ? html.replace('</head>', injected + '</head>') : injected + html);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [right, data?.room.project_id]);
+
+  useEffect(() => {
+    if (right !== 'preview') return;
+    const onMessage = (event: MessageEvent) => {
+      const payload = event.data as { exflow?: string; message?: string } | null;
+      if (payload?.exflow === 'preview-error' && payload.message) setPreviewError(payload.message);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [right, data?.room.project_id]);
+
   const current = useMemo(
     () => modelGroups.flatMap((group) => group.models).find((item) => item.id === preferredModel) ?? modelGroups[0]?.models[0],
     [modelGroups, preferredModel],
@@ -211,18 +287,42 @@ export function RuangPage() {
     if (!roomId || !identity) return;
     try {
       const res = await api.get<RoomPayload>(`/rooms/${roomId}?user_id=${identity.id}&since=0`);
+      if (!res?.room?.id || !res?.me?.id) {
+        localStorage.removeItem(ROOM_KEY);
+        setRoomId('');
+        setData(null);
+        setError('Room tidak ada lagi di perangkat ini');
+        return;
+      }
       setData(res);
       setError('');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Room tidak bisa dimuat');
+      const message = cause instanceof Error ? cause.message : 'Room tidak bisa dimuat';
+      if (/bukan anggota/i.test(message)) {
+        localStorage.removeItem(ROOM_KEY);
+        setRoomId('');
+        setData(null);
+      }
+      setError(message);
     }
   }, [roomId, identity]);
 
+  // Sequential polling: the engine answers one request at a time, and an agent
+  // run holds that slot, so overlapping timers would queue up behind it.
   useEffect(() => {
     if (!roomId || !identity) return;
-    void load();
-    const timer = window.setInterval(() => void load(), 1200);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timer = 0;
+    const tick = async () => {
+      await load();
+      if (cancelled) return;
+      timer = window.setTimeout(tick, document.hidden ? 5000 : 1200);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [roomId, identity, load]);
 
   useEffect(() => {
@@ -253,16 +353,22 @@ export function RuangPage() {
 
   const create = async () => {
     if (!identity) return;
+    const project = projectId || target?.id || '';
+    if (!project) {
+      setError('Pilih proyek dulu sebelum membuat room');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const res = await api.post<RoomPayload>('/rooms', {
-        project_id: projectId,
+        project_id: project,
         name: roomName,
         user_id: identity.id,
         user_name: identity.name,
-        mode,
+        mode: canTunnel ? mode : 'lan',
       });
+      if (!res?.room?.id) throw new Error('Engine tidak mengembalikan room');
       localStorage.setItem(ROOM_KEY, res.room.id);
       setRoomId(res.room.id);
       setData(res);
@@ -369,17 +475,21 @@ export function RuangPage() {
           <label className="mt-2 block text-[10px] font-semibold uppercase tracking-[0.1em] text-silver">
             Proyek
           </label>
-          <select
-            value={projectId || selected?.id || ''}
-            onChange={(event) => setProjectId(event.target.value)}
-            className="mt-1 w-full rounded-[12px] bg-elevated px-3 py-2.5 text-[12.5px] text-ink outline-none"
+          <button
+            type="button"
+            onClick={() => setProjectOpen(true)}
+            className="mt-1 flex w-full items-center gap-2 rounded-[12px] bg-elevated px-3 py-2.5 text-left active:scale-[0.995]"
           >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12.5px] text-ink">{target?.name ?? 'Belum ada proyek'}</span>
+              {target && (
+                <span className="mt-0.5 block truncate text-[10px] text-silver">
+                  {target.stack} · {target.files} file · {target.status === 'done' ? 'selesai' : 'aktif'}
+                </span>
+              )}
+            </span>
+            <ChevronDown size={13} className="shrink-0 text-muted" />
+          </button>
 
           <label className="mt-2.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-silver">
             Nama room
@@ -391,21 +501,31 @@ export function RuangPage() {
             className="mt-1 w-full rounded-[12px] bg-elevated px-3 py-2.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
           />
 
-          <div className="mt-3">
-            <Segmented
-              value={mode}
-              onChange={(next) => setMode(next)}
-              options={[
-                { value: 'lan', label: 'LAN / Hotspot' },
-                { value: 'tunnel', label: 'Online (tunnel)' },
-              ]}
-            />
-            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
-              {mode === 'lan'
-                ? 'Perangkat harus di jaringan yang sama. Kode undangan tetap berlaku.'
-                : 'Host membuka tunnel publik agar tim bisa masuk dari jaringan lain.'}
-            </p>
-          </div>
+          {canTunnel ? (
+            <div className="mt-3">
+              <Segmented
+                value={mode}
+                onChange={(next) => setMode(next)}
+                options={[
+                  { value: 'lan', label: 'LAN / Hotspot' },
+                  { value: 'tunnel', label: 'Online (tunnel)' },
+                ]}
+              />
+              <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+                {mode === 'lan'
+                  ? 'Perangkat harus di jaringan yang sama. Kode undangan tetap berlaku.'
+                  : 'Host membuka tunnel publik agar tim bisa masuk dari jaringan lain.'}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-[12px] bg-elevated px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-ink">Jaringan lokal</p>
+              <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
+                Tautan room memakai alamat Wi-Fi perangkat ini. Tidak ada login selain kode undangan,
+                jadi bagikan hanya di jaringan tepercaya. Mode tunnel belum tersedia di Android.
+              </p>
+            </div>
+          )}
 
           <button
             type="button"
@@ -416,6 +536,53 @@ export function RuangPage() {
             {busy ? 'Membuat…' : 'Buat room'}
           </button>
         </div>
+
+        <Sheet
+          open={projectOpen}
+          onClose={() => setProjectOpen(false)}
+          title="Pilih proyek"
+          subtitle="Room memakai folder proyek ini sebagai workspace bersama."
+        >
+          {projects.length === 0 ? (
+            <div className="rounded-[14px] bg-elevated px-4 py-5 text-center">
+              <p className="text-[12px] font-medium text-ink">Workspace masih kosong</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                Buat proyek dulu di tab Projek, lalu kembali ke sini untuk membuka room.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {projects.map((project) => {
+                const active = project.id === target?.id;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => {
+                      setProjectId(project.id);
+                      setProjectOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-[14px] px-3 py-2.5 text-left transition ${
+                      active ? 'bg-elevated' : 'bg-elevated/40 active:bg-elevated'
+                    }`}
+                  >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-canvas text-[10px] font-semibold tracking-[0.04em] text-ink">
+                      {project.name.slice(0, 2).toUpperCase()}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12.5px] font-medium text-ink">{project.name}</span>
+                      <span className="mt-0.5 block truncate text-[10px] text-silver">
+                        {project.stack} · {project.files} file · {project.runs} run ·{' '}
+                        {project.status === 'done' ? 'selesai' : 'aktif'}
+                      </span>
+                    </span>
+                    {active && <Check size={14} className="shrink-0 text-success" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </Sheet>
 
         <div className="mt-3 rounded-[20px] bg-surface p-4 shadow-card">
           <p className="text-[12.5px] font-semibold text-ink">Gabung room</p>
@@ -444,7 +611,11 @@ export function RuangPage() {
 
   const role = (data.me.role ?? 'viewer') as Role;
   const writable = role === 'owner' || role === 'member';
-  const inviteLink = data.public_url ? `${data.public_url.replace(/\/$/, '')}/app/index.html` : '';
+  const inviteLink = data.public_url
+    ? `${data.public_url.replace(/\/$/, '')}/app/index.html`
+    : lan
+      ? `http://${lan}:12001/app/index.html`
+      : '';
 
   const team = (
     <div className="space-y-3">
@@ -507,7 +678,9 @@ export function RuangPage() {
         <p className="mt-1.5 text-[9.5px] leading-relaxed text-silver">
           {data.room.mode === 'tunnel'
             ? 'Mode online: anggota lain membuka tautan ini dari jaringan mana pun.'
-            : 'Mode LAN: bagikan alamat host di jaringan yang sama.'}
+            : lan
+              ? 'Mode LAN: buka tautan ini dari perangkat lain di Wi-Fi yang sama, lalu masukkan kode undangan.'
+              : 'Mode LAN: alamat jaringan belum terbaca, jadi tautan room belum bisa dibagikan.'}
         </p>
       </div>
 
@@ -557,11 +730,11 @@ export function RuangPage() {
           ) : (
             <div key={message.id} className="flex gap-2.5">
               <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-[10px] font-semibold text-ink">
-                {message.user_name.slice(0, 1).toUpperCase()}
+                {(message.user_name || '?').slice(0, 1).toUpperCase()}
               </span>
               <div className="min-w-0">
                 <p className="text-[10px] text-silver">
-                  <span className="font-semibold text-ink">{message.user_name}</span> ·{' '}
+                  <span className="font-semibold text-ink">{message.user_name || 'Sistem'}</span> ·{' '}
                   {timeOf(message.created_at)}
                 </p>
                 <p className="mt-1 rounded-[14px] bg-surface px-3 py-2 text-[12.5px] leading-relaxed text-ink">
@@ -609,13 +782,19 @@ export function RuangPage() {
                 }}
                 rows={1}
                 placeholder={
-                  asAgent ? `Instruksi untuk ${agent}…` : 'Tulis pesan untuk tim…'
+                  asAgent
+                    ? data.queue.some((item) => item.status === 'running')
+                      ? 'Agen sedang bekerja di room ini…'
+                      : `Instruksi untuk ${agent}…`
+                    : 'Tulis pesan untuk tim…'
                 }
                 className="max-h-28 min-h-[34px] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
               />
               <button
                 type="button"
-                disabled={busy || !text.trim()}
+                disabled={
+                  busy || !text.trim() || (asAgent && data.queue.some((item) => item.status === 'running'))
+                }
                 onClick={() => void send()}
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-ink text-canvas disabled:opacity-30"
               >
@@ -647,53 +826,6 @@ export function RuangPage() {
       </div>
     </div>
   );
-
-  const [previewError, setPreviewError] = useState('');
-  const [published, setPublished] = useState('');
-  const previewRef = useRef<HTMLIFrameElement>(null);
-  const [previewDoc, setPreviewDoc] = useState('');
-
-  // The engine serves the preview from another origin inside the APK, so the app
-  // loads the HTML itself and injects a reporter before rendering it inline.
-  useEffect(() => {
-    if (right !== 'preview' || !data?.room.project_id) return;
-    let cancelled = false;
-    const origin = isTauri ? 'http://127.0.0.1:12001' : '';
-    const base = `${origin}/preview/${data.room.project_id}/index.html`;
-    const baseTag = `<base href="${origin}/preview/${data.room.project_id}/">`;
-    void fetch(base)
-      .then((res) => res.text())
-      .then((html) => {
-        if (cancelled) return;
-        const reporter = `<script>
-(function () {
-  var send = function (kind, message) {
-    try { parent.postMessage({ exflow: 'preview-error', kind: kind, message: String(message).slice(0, 600) }, '*'); } catch (e) {}
-  };
-  window.onerror = function (m, f, l) { send('error', m + ' @ ' + f + ':' + l); };
-  window.addEventListener('unhandledrejection', function (e) { send('promise', e.reason); });
-  var original = console.error;
-  console.error = function () { send('console', Array.prototype.join.call(arguments, ' ')); original.apply(console, arguments); };
-})();
-</script>`;
-        const injected = baseTag + reporter;
-        setPreviewDoc(html.includes('</head>') ? html.replace('</head>', injected + '</head>') : injected + html);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [right, data?.room.project_id]);
-
-  useEffect(() => {
-    if (right !== 'preview') return;
-    const onMessage = (event: MessageEvent) => {
-      const payload = event.data as { exflow?: string; message?: string } | null;
-      if (payload?.exflow === 'preview-error' && payload.message) setPreviewError(payload.message);
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [right, data?.room.project_id]);
 
   const magicFix = async () => {
     if (!identity || !data || !previewError) return;

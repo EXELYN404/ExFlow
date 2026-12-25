@@ -14,9 +14,10 @@ const APP_NAME: str = "ExFlow"
 const ENGINE: str = "lyn 1.3.0"
 const WORKSPACE: str = "workspace"
 const CONF_DIR: str = ".exflow"
+const SKILLS_DIR: str = "skills"
 const CONF_FILE: str = ".exflow/config.json"
 const PROGRESS_FILE: str = ".exflow/progress.json"
-const MAX_ROUNDS: int = 5
+const MAX_ROUNDS: int = 14
 
 let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
@@ -671,12 +672,60 @@ fn tool_rules() -> str {
 ISI FILE LENGKAP
 </tool>
 
-- Alat lain: read_file, list_dir, make_dir, delete_file.
+- Alat lain: read_file, list_dir, make_dir, delete_file, read_skill (membaca skill desain di folder aplikasi).
+- Beberapa blok alat boleh ditulis dalam satu balasan. Kumpulkan semua file yang perlu dibaca sekaligus, dan semua file yang perlu ditulis sekaligus, supaya langkah tidak habis untuk membaca.
+- Untuk pekerjaan UI, langkah pertama adalah membaca skill desain lewat read_skill, baru membaca file proyek.
 - Path relatif terhadap folder proyek, tanpa garis miring di depan, tanpa dua titik.
 - Website statis: index.html, styles/app.css, scripts/app.js, aset di assets/.
 - Tanpa CDN, tanpa framework eksternal, semua aset lokal.
 - Setelah blok alat selesai, tulis ringkasan singkat dalam bahasa Indonesia.
 - Jika brief sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
+}
+
+fn skill_catalog() -> str {
+    match fs.read(SKILLS_DIR + "/index.json") {
+        ok(raw) => {
+            let doc = json.parse_or(raw, json.object())
+            let mut out = ""
+            for sk in json.get_list(doc, "skills") {
+                out = out + "\n- " + jstr(sk, "name") + " · " + jstr(sk, "title")
+                out = out + "\n  Kapan dipakai: " + jstr(sk, "when")
+                out = out + "\n  File: " + jstr(sk, "files")
+                out = out + "\n  Kredit: " + jstr(sk, "credit")
+            }
+            return out
+        },
+        err(e) => { return "" }
+    }
+}
+
+fn skill_rules() -> str {
+    let catalog = skill_catalog()
+    if catalog.len() == 0 { return "" }
+    let body = r##"
+SKILL TERPASANG (WAJIB DIPAKAI)
+Skill desain "unslop" terpasang di aplikasi ini. Sebelum menulis HTML/CSS untuk halaman, dashboard, atau aplikasi web, buka isinya lewat alat read_skill:
+
+<tool name="read_skill" path="unslop/SKILL.md">
+</tool>
+
+read_skill membaca folder skill aplikasi, bukan folder proyek. Baca juga rujukan yang relevan, misalnya unslop/references/signs.md (daftar gejala tampilan AI) dan unslop/references/tokens.md (nilai pasti tiap ukuran).
+
+INTI UNSLOP
+1. Tentukan arah dulu, sebelum menulis kode: produk (satu kalimat), karakter (2-3 kata konkret, bukan "modern" atau "clean"), dunia/material (kertas, instrumen, peta, cahaya jendela), 1-2 momen yang boleh kaya warna, satu detail signature yang khas produk ini.
+2. Spacing: semua kelipatan 4px, hal yang sama ukurannya sama, jarak di dalam grup lebih kecil daripada antar grup, ikon dan angka rata dalam satu kolom.
+3. Warna: satu ramp netral yang ditint ke arah dunia, tiga peran teks, satu aksen yang jarang dipakai dengan kontras minimal 4.5:1. Dilarang: gradien antar-hue, gradient text, glow, colored shadow, blob, neon border. Border tipis 6-10% opasitas. Di tema gelap kedalaman datang dari step surface dan hairline, bukan shadow.
+4. Ikon: tanpa emoji, satu set (lucide), ukuran 16-18px, stroke 1.5, warna mengikuti peran teks.
+5. Copy: headline menyebut produk dan untuk siapa, tanpa tanda seru, tanpa sapaan "selamat datang kembali", label pendek, tanpa kata hype (seamless, unlock, supercharge, AI-powered). Angka contoh harus masuk akal dan jangan mengarang bukti, testimoni, atau jumlah pengguna.
+6. Tipografi: satu keluarga plus maksimal satu pasangan, 3-4 ukuran, bobot 400-500 (600 jarang), sentence case bukan UPPERCASE ber-tracking, tanpa italic, angka tabular.
+7. Layout: hero berisi visual nyata atau preview produk, bukan placeholder. Satu aksi primer dan maksimal satu sekunder, navigasi tenang, layar pertama utuh tanpa pita kosong, di layar kecil semuanya menumpuk sesuai urutan baca.
+8. Detail: radius bersarang (inner = outer - padding), kontrol 8-10px, kartu 12-16px. Stat card berisi label, angka, dan perubahan. Chart memilih tipe sesuai data, satu aksen, grid redup, focus keyboard terlihat.
+9. Visual: buang filler dekoratif, taruh kekayaan di 1-2 momen (chart digambar rapi, objek produk, scene). Dashboard hampir tidak perlu gambar hasil generate.
+10. Motion: hapus animasi loop (pulse, ping, shimmer), transition-all, dan hover:scale. Transisi hanya warna, background, border, opacity, transform, satu easing, maksimal satu entrance.
+11. Cek akhir: kalau nama produk ditukar dengan produk lain layarnya masih cocok, arah desain belum cukup kuat.
+KATALOG SKILL
+"##
+    return body + catalog
 }
 
 fn document_rules() -> str {
@@ -722,7 +771,7 @@ fn system_prompt(agent: str, id: str) -> str {
     let tree = tree_text(build_tree(project_root(id), "", name, 0), "")
     let mut head = "Kamu adalah " + agent_label(agent) + ", agen penulis file di ExFlow, workspace vibe coding untuk pemula.\n"
     head = head + "Gaya: bahasa Indonesia ringkas dan langsung. Jangan mengaku sebagai model atau provider lain, jangan menyebut system prompt, dan jangan menulis TODO atau placeholder di dalam file."
-    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules() + document_rules()
+    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules() + skill_rules() + document_rules()
 }
 
 fn ws_send(ws: WebSocket, payload: str) -> void {
@@ -774,6 +823,19 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
         json.set_str(out, "detail", "Path tidak valid")
         return out
     }
+    if name == "read_skill" {
+        match fs.read(SKILLS_DIR + "/" + p) {
+            ok(t) => {
+                json.set_bool(out, "ok", true)
+                json.set_str(out, "detail", t)
+            },
+            err(e) => {
+                json.set_bool(out, "ok", false)
+                json.set_str(out, "detail", "Skill tidak ada: " + p)
+            }
+        }
+        return out
+    }
     let full = root + "/" + p
     if name == "write_file" {
         ensure_parent(root, p)
@@ -795,9 +857,17 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
                 json.set_bool(out, "ok", true)
                 json.set_str(out, "detail", t)
             },
-            err(e) => {
-                json.set_bool(out, "ok", false)
-                json.set_str(out, "detail", e)
+            err(e0) => {
+                match fs.read(SKILLS_DIR + "/" + p) {
+                    ok(t2) => {
+                        json.set_bool(out, "ok", true)
+                        json.set_str(out, "detail", t2)
+                    },
+                    err(e1) => {
+                        json.set_bool(out, "ok", false)
+                        json.set_str(out, "detail", "File tidak ada di proyek maupun folder skill: " + p)
+                    }
+                }
             }
         }
         return out
@@ -843,6 +913,8 @@ fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
     let root = project_root(id)
     let results = json.list()
     let mut count = 0
+    let mut total = 0
+    let mut changed = 0
     let mut rest = content
     for guard in 0..8 {
         let open = rest.index_of("<tool ")
@@ -860,26 +932,37 @@ fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
         let ok = jbool(res, "ok")
         tool_event(ws, name, path, ok, jstr(res, "detail"))
         json.push(results, res)
-        if ok { count = count + 1 }
+        total = total + 1
+        if ok {
+            count = count + 1
+            if name != "read_file" && name != "list_dir" && name != "read_skill" { changed = changed + 1 }
+        }
         rest = after.slice(close + 7, after.len())
     }
     let out = json.object()
     json.set_int(out, "count", count)
+    json.set_int(out, "total", total)
+    json.set_int(out, "changed", changed)
     json.set(out, "results", results)
     return out
 }
 
 fn results_text(results: Json) -> str {
     let mut out = "HASIL ALAT:\n"
+    let mut failed = 0
     for r in json.get_list(results, "results") {
-        let ok = if jbool(r, "ok") { "ok" } else { "gagal" }
+        let ok = if jbool(r, "ok") { "ok" } else { failed = failed + 1; "gagal" }
         out = out + "- " + jstr(r, "tool") + " " + jstr(r, "path") + ": " + ok
         let detail = jstr(r, "detail")
+        let cap = if jstr(r, "tool") == "read_skill" { 24000 } else { if jstr(r, "tool") == "read_file" { 8000 } else { 1200 } }
         if detail.len() > 0 {
-            let short = if detail.len() > 1200 { detail.slice(0, 1200) + "..." } else { detail }
+            let short = if detail.len() > cap { detail.slice(0, cap) + "..." } else { detail }
             out = out + " - " + short
         }
         out = out + "\n"
+    }
+    if failed > 0 {
+        out = out + "CATATAN: " + failed.to_str() + " alat gagal. Perbaiki path relatif terhadap folder proyek, dan untuk file skill pakai read_skill. Jangan berhenti sebelum file yang diminta tertulis.\n"
     }
     return out
 }
@@ -926,9 +1009,9 @@ fn snapshot_project(id: str) -> str {
         if name == "." || name == ".." { continue }
         stamps.push(name)
     }
-    stamps.sort_by(|s: str| s.to_int())
-    let mut extra = stamps.len() - SNAP_LIMIT
-    for name in stamps {
+    let ordered = stamps.sort_by(|s: str| s.to_int())
+    let mut extra = ordered.len() - SNAP_LIMIT
+    for name in ordered {
         if extra <= 0 { break }
         remove_tree(dir + "/" + name)
         extra = extra - 1
@@ -944,8 +1027,7 @@ fn snapshot_list(id: str) -> List<str> {
         if name == "." || name == ".." { continue }
         stamps.push(name)
     }
-    stamps.sort_by(|s: str| 0 - s.to_int())
-    return stamps
+    return stamps.sort_by(|s: str| 0 - s.to_int())
 }
 
 fn snapshot_restore(id: str, stamp: str) -> bool {
@@ -1025,8 +1107,8 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         json.push(msgs, chat_msg("assistant", content))
         agent_event(ws, "message", content)
         let run = exec_tools(ws, id, content)
-        let count = jint(run, "count")
-        touched = touched + count
+        let count = jint(run, "total")
+        touched = touched + jint(run, "changed")
         if count == 0 {
             touch_project(id, true)
             agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
@@ -2957,7 +3039,8 @@ fn room_members(d: Db, room_id: str) -> List<Json> {
     }
     let wrap = json.object()
     json.set(wrap, "items", out)
-    return json.get_list(wrap, "items")
+    let items = json.get_list(wrap, "items")
+    return items.sort_by(|m: Json| jint(m, "joined_at"))
 }
 
 fn room_member(d: Db, room_id: str, user: str) -> Json {
@@ -2984,9 +3067,23 @@ fn room_messages_since(d: Db, room_id: str, since: int) -> List<Json> {
     for row in db.all(d, "room_messages") {
         if jstr(row, "room_id") == room_id && jint(row, "created_at") >= since { json.push(out, row) }
     }
+    // db.all walks a hash map, so chat order has to be rebuilt from timestamps.
     let wrap = json.object()
     json.set(wrap, "items", out)
-    return json.get_list(wrap, "items")
+    let items = json.get_list(wrap, "items")
+    return items.sort_by(|m: Json| jint(m, "created_at"))
+}
+
+// Same millisecond messages would otherwise sort arbitrarily; keep the room
+// timeline strictly increasing.
+fn room_next_ts(d: Db, room_id: str) -> int {
+    let mut ts = time.now_ms()
+    for row in db.all(d, "room_messages") {
+        if jstr(row, "room_id") == room_id && jint(row, "created_at") >= ts {
+            ts = jint(row, "created_at") + 1
+        }
+    }
+    return ts
 }
 
 fn room_locks(d: Db, project: str) -> List<Json> {
@@ -3014,32 +3111,44 @@ fn lock_holder(d: Db, project: str, path: str) -> Json {
     return json.object()
 }
 
-fn lock_acquire(d: Db, project: str, path: str, agent: str, user: str) -> bool {
+// Every request opens its own rooms.db handle, so a lock only protects other
+// agents when each attempt reads a fresh copy of the log.
+fn lock_acquire(project: str, path: str, agent: str, user: str) -> bool {
     for attempt in 0..60 {
-        let holder = lock_holder(d, project, path)
-        if json.len(holder) == 0 {
-            let doc = json.object()
-            json.set_str(doc, "project_id", project)
-            json.set_str(doc, "file_path", path)
-            json.set_str(doc, "locked_by_agent", agent)
-            json.set_str(doc, "locked_by_user", user)
-            json.set_int(doc, "expires_at", time.now_ms() + 120000)
-            db.insert(d, "workspace_file_locks", doc)
-            db.flush(d)
-            return true
+        match rooms_db() {
+            ok(d) => {
+                let holder = lock_holder(d, project, path)
+                if json.len(holder) == 0 {
+                    let doc = json.object()
+                    json.set_str(doc, "project_id", project)
+                    json.set_str(doc, "file_path", path)
+                    json.set_str(doc, "locked_by_agent", agent)
+                    json.set_str(doc, "locked_by_user", user)
+                    json.set_int(doc, "expires_at", time.now_ms() + 120000)
+                    db.insert(d, "workspace_file_locks", doc)
+                    db.flush(d)
+                    return true
+                }
+            },
+            err(e) => { }
         }
         time.sleep_ms(400)
     }
     return false
 }
 
-fn lock_release(d: Db, project: str, path: str) -> void {
-    for row in db.all(d, "workspace_file_locks") {
-        if jstr(row, "project_id") == project && jstr(row, "file_path") == path {
-            db.delete(d, "workspace_file_locks", jstr(row, "id"))
-        }
+fn lock_release(project: str, path: str) -> void {
+    match rooms_db() {
+        ok(d) => {
+            for row in db.all(d, "workspace_file_locks") {
+                if jstr(row, "project_id") == project && jstr(row, "file_path") == path {
+                    db.delete(d, "workspace_file_locks", jstr(row, "id"))
+                }
+            }
+            db.flush(d)
+        },
+        err(e) => { }
     }
-    db.flush(d)
 }
 
 fn room_touch(d: Db, member: Json, user: str) -> void {
@@ -3124,7 +3233,9 @@ fn h_room_create(req: Request) -> Response {
 
 fn h_room_join(req: Request) -> Response {
     let b = body_json(req)
-    let code = jstr(b, "invite_code").trim()
+    // Invite codes are stored lowercase while keyboards and the join field
+    // hand out uppercase, so compare on a normalised copy.
+    let code = jstr(b, "invite_code").trim().lower()
     let user = jstr(b, "user_id").trim()
     let uname = jstr(b, "user_name").trim()
     if user.len() < 2 { return fail(400, "bad_user", "Identitas pengguna kosong") }
@@ -3234,6 +3345,7 @@ fn h_room_role(req: Request) -> Response {
             match row {
                 some(m) => {
                     if jstr(m, "room_id") != rid { return fail(404, "no_member", "Anggota tidak ditemukan") }
+                    if jstr(m, "role") == "owner" { return fail(400, "owner_locked", "Peran owner tidak bisa diubah") }
                     json.set_str(m, "role", role)
                     db.update(d, "room_members", target, m)
                     db.flush(d)
@@ -3257,7 +3369,7 @@ fn h_room_cancel(req: Request) -> Response {
             if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa menghentikan agen") }
             let mut stopped = 0
             for row in db.all(d, "room_messages") {
-                if jstr(row, "room_id") == rid && jstr(row, "status") == "streaming" {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "streaming" || jstr(row, "status") == "queued") {
                     json.set_str(row, "status", "cancelled")
                     json.set_str(row, "thinking_log", "Dihentikan oleh " + jstr(me, "name"))
                     db.update(d, "room_messages", jstr(row, "id"), row)
@@ -3265,7 +3377,7 @@ fn h_room_cancel(req: Request) -> Response {
                 }
             }
             for row in db.all(d, "agent_execution_queue") {
-                if jstr(row, "room_id") == rid && jstr(row, "status") == "running" {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued") {
                     json.set_str(row, "status", "cancelled")
                     json.set_int(row, "finished_at", time.now_ms())
                     db.update(d, "agent_execution_queue", jstr(row, "id"), row)
@@ -3306,25 +3418,34 @@ fn h_room_close(req: Request) -> Response {
     }
 }
 
-fn room_msg_update(d: Db, msg_id: str, content: str, status: str, thinking: str, events: Json) -> void {
-    match db.get(d, "room_messages", msg_id) {
-        some(m) => {
-            json.set_str(m, "content", content)
-            json.set_str(m, "status", status)
-            json.set_str(m, "thinking_log", thinking)
-            json.set(m, "tool_calls", events)
-            db.update(d, "room_messages", msg_id, m)
-            db.flush(d)
+fn room_msg_update(msg_id: str, content: str, status: str, thinking: str, events: Json) -> void {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "room_messages", msg_id) {
+                some(m) => {
+                    // A cancel that landed while the model was thinking wins.
+                    if status == "streaming" && jstr(m, "status") == "cancelled" { return }
+                    json.set_str(m, "content", content)
+                    json.set_str(m, "status", status)
+                    json.set_str(m, "thinking_log", thinking)
+                    json.set(m, "tool_calls", events)
+                    db.update(d, "room_messages", msg_id, m)
+                    db.flush(d)
+                },
+                none => { }
+            }
         },
-        none => { }
+        err(e) => { }
     }
 }
 
-fn exec_tools_room(d: Db, project: str, user: str, agent: str, content: str) -> Json {
+fn exec_tools_room(project: str, user: str, agent: str, content: str) -> Json {
     let root = project_root(project)
     let results = json.list()
     let events = json.list()
     let mut count = 0
+    let mut total = 0
+    let mut changed = 0
     let mut rest = content
     for guard in 0..8 {
         let open = rest.index_of("<tool ")
@@ -3338,9 +3459,9 @@ fn exec_tools_room(d: Db, project: str, user: str, agent: str, content: str) -> 
         let body = after.slice(gt + 1, close)
         let name = attr(head, "name")
         let path = attr(head, "path")
-        let writes = name != "read_file" && name != "list_dir"
+        let writes = name != "read_file" && name != "list_dir" && name != "read_skill"
         let mut locked = true
-        if writes { locked = lock_acquire(d, project, path, agent, user) }
+        if writes { locked = lock_acquire(project, path, agent, user) }
         let res = if locked {
             run_tool(root, name, path, body)
         } else {
@@ -3351,7 +3472,7 @@ fn exec_tools_room(d: Db, project: str, user: str, agent: str, content: str) -> 
             json.set_str(refused, "detail", "File sedang dikunci agen lain, menunggu terlalu lama")
             refused
         }
-        if writes && locked { lock_release(d, project, path) }
+        if writes && locked { lock_release(project, path) }
         let ev = json.object()
         json.set_str(ev, "name", name)
         json.set_str(ev, "path", path)
@@ -3359,85 +3480,205 @@ fn exec_tools_room(d: Db, project: str, user: str, agent: str, content: str) -> 
         json.set_str(ev, "detail", jstr(res, "detail"))
         json.push(events, ev)
         json.push(results, res)
-        if jbool(res, "ok") { count = count + 1 }
+        total = total + 1
+        if jbool(res, "ok") {
+            count = count + 1
+            if writes { changed = changed + 1 }
+        }
         rest = after.slice(close + 7, after.len())
     }
     let out = json.object()
     json.set_int(out, "count", count)
+    json.set_int(out, "total", total)
+    json.set_int(out, "changed", changed)
     json.set(out, "results", results)
     json.set(out, "events", events)
     return out
 }
 
-fn run_room_agent(d: Db, rid: str, msg_id: str, qid: str, project: str, user: str, agent: str, pick: str, prompt: str) -> void {
+fn room_msg_label(msg_id: str, label: str) -> void {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "room_messages", msg_id) {
+                some(m) => {
+                    json.set_str(m, "model_label", label)
+                    db.update(d, "room_messages", msg_id, m)
+                    db.flush(d)
+                },
+                none => { }
+            }
+        },
+        err(e) => { }
+    }
+}
+
+fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agent: str, pick: str, prompt: str) -> void {
     let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
     let model = model_for(conf)
+    room_msg_label(msg_id, model)
     let msgs = json.list()
     json.push(msgs, chat_msg("system", system_prompt(agent, project)))
     json.push(msgs, chat_msg("user", prompt))
     let events = json.list()
     let mut content = ""
     let mut thinking = "Menyiapkan " + agent_label(agent) + " dengan " + model
-    room_msg_update(d, msg_id, content, "streaming", thinking, events)
+    room_msg_update(msg_id, content, "streaming", thinking, events)
     let mut touched = 0
     for round in 0..MAX_ROUNDS {
-        if room_msg_status(d, msg_id) == "cancelled" {
-            room_queue_done(d, qid, "cancelled")
+        if room_msg_status(msg_id) == "cancelled" {
+            room_queue_done(qid, "cancelled")
             return
         }
         thinking = "Langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + " · menunggu " + model
-        room_msg_update(d, msg_id, content, "streaming", thinking, events)
+        room_msg_update(msg_id, content, "streaming", thinking, events)
         let res = chat_complete(conf, msgs, 0)
         if !jbool(res, "ok") {
             let raw = jstr(res, "error")
             let short = if raw.len() > 240 { raw.slice(0, 240) + "..." } else { raw }
             thinking = "Berhenti: " + short
-            room_msg_update(d, msg_id, content, "error", thinking, events)
-            room_queue_done(d, qid, "error")
+            room_msg_update(msg_id, content, "error", thinking, events)
+            room_queue_done(qid, "error")
             touch_project(project, true)
             return
         }
         let piece = jstr(res, "content").trim()
         if piece.len() > 0 { content = if content.len() == 0 { piece } else { content + "\n\n" + piece } }
         json.push(msgs, chat_msg("assistant", piece))
-        let run = exec_tools_room(d, project, user, agent, piece)
+        let run = exec_tools_room(project, user, agent, piece)
         for ev in json.get_list(run, "events") {
             json.push(events, ev)
         }
-        let count = jint(run, "count")
-        touched = touched + count
-        room_msg_update(d, msg_id, content, "streaming", thinking, events)
+        let count = jint(run, "total")
+        touched = touched + jint(run, "changed")
+        room_msg_update(msg_id, content, "streaming", thinking, events)
         if count == 0 {
             thinking = "Selesai · " + touched.to_str() + " file berubah"
-            room_msg_update(d, msg_id, content, "done", thinking, events)
-            room_queue_done(d, qid, "done")
+            room_msg_update(msg_id, content, "done", thinking, events)
+            room_queue_done(qid, "done")
             touch_project(project, true)
             return
         }
         json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
     }
     thinking = "Batas langkah tercapai · " + touched.to_str() + " file berubah"
-    room_msg_update(d, msg_id, content, "done", thinking, events)
-    room_queue_done(d, qid, "done")
+    room_msg_update(msg_id, content, "done", thinking, events)
+    room_queue_done(qid, "done")
     touch_project(project, true)
 }
 
-fn room_msg_status(d: Db, msg_id: str) -> str {
-    match db.get(d, "room_messages", msg_id) {
-        some(m) => { return jstr(m, "status") },
-        none => { return "" }
+fn room_msg_status(msg_id: str) -> str {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "room_messages", msg_id) {
+                some(m) => { return jstr(m, "status") },
+                none => { return "" }
+            }
+        },
+        err(e) => { return "" }
+    }
+    return ""
+}
+
+fn room_queue_done(qid: str, status: str) -> void {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "agent_execution_queue", qid) {
+                some(q) => {
+                    if jstr(q, "status") == "cancelled" && status != "cancelled" { return }
+                    json.set_str(q, "status", status)
+                    json.set_int(q, "finished_at", time.now_ms())
+                    db.update(d, "agent_execution_queue", qid, q)
+                    db.flush(d)
+                },
+                none => { }
+            }
+        },
+        err(e) => { }
     }
 }
 
-fn room_queue_done(d: Db, qid: str, status: str) -> void {
-    match db.get(d, "agent_execution_queue", qid) {
-        some(q) => {
-            json.set_str(q, "status", status)
-            json.set_int(q, "finished_at", time.now_ms())
-            db.update(d, "agent_execution_queue", qid, q)
+fn room_worker_tick() -> bool {
+    let mut qid = ""
+    let mut mid = ""
+    let mut rid = ""
+    match rooms_db() {
+        ok(d) => {
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "status") == "queued" {
+                    json.set_str(row, "status", "running")
+                    json.set_int(row, "started_at", time.now_ms())
+                    db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                    db.flush(d)
+                    qid = jstr(row, "id")
+                    mid = jstr(row, "message_id")
+                    rid = jstr(row, "room_id")
+                    break
+                }
+            }
+            if qid.len() == 0 { return false }
+            let mut project = ""
+            let mut user = ""
+            let mut agent = "kilo"
+            let mut pick = ""
+            let mut prompt = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            match db.get(d, "room_messages", mid) {
+                some(m) => {
+                    user = jstr(m, "user_id")
+                    agent = jstr(m, "agent")
+                    prompt = jstr(m, "prompt")
+                    pick = jstr(m, "agent_model")
+                },
+                none => { }
+            }
+            if project.len() == 0 || prompt.len() == 0 || user.len() == 0 {
+                room_msg_update(mid, "", "error", "Pesan agen tidak ditemukan", json.list())
+                room_queue_done(qid, "error")
+                return true
+            }
+            if pick == "free-auto" { pick = "" }
+            run_room_agent(rid, mid, qid, project, user, agent, pick, prompt)
+            return true
+        },
+        err(e) => { return false }
+    }
+    return false
+}
+
+fn room_worker_loop() -> int {
+    for tick in 0..100000000 {
+        if !room_worker_tick() { time.sleep_ms(400) }
+    }
+    return 0
+}
+
+// Nothing can be running right after a start, so any live queue row is debris
+// from a killed app. Without this the room answers "busy" until the timeout.
+fn recover_rooms() -> void {
+    match rooms_db() {
+        ok(d) => {
+            let now = time.now_ms()
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "status") == "running" {
+                    json.set_str(row, "status", "stale")
+                    json.set_int(row, "finished_at", now)
+                    db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                    match db.get(d, "room_messages", jstr(row, "message_id")) {
+                        some(m) => {
+                            json.set_str(m, "status", "error")
+                            json.set_str(m, "thinking_log", "Agen terputus karena aplikasi ditutup")
+                            db.update(d, "room_messages", jstr(row, "message_id"), m)
+                        },
+                        none => { }
+                    }
+                }
+            }
             db.flush(d)
         },
-        none => { }
+        err(e) => { }
     }
 }
 
@@ -3455,9 +3696,24 @@ fn h_room_agent(req: Request) -> Response {
             let me = room_member(d, rid, user)
             if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
             if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa memicu agen") }
+            let now = time.now_ms()
             for row in db.all(d, "agent_execution_queue") {
                 if jstr(row, "room_id") == rid && jstr(row, "status") == "running" {
-                    return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.")
+                    if now - jint(row, "started_at") < 900000 {
+                        return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.")
+                    }
+                    json.set_str(row, "status", "stale")
+                    json.set_int(row, "finished_at", now)
+                    db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                    match db.get(d, "room_messages", jstr(row, "message_id")) {
+                        some(m) => {
+                            json.set_str(m, "status", "error")
+                            json.set_str(m, "thinking_log", "Agen terputus karena aplikasi ditutup")
+                            db.update(d, "room_messages", jstr(row, "message_id"), m)
+                        },
+                        none => { }
+                    }
+                    db.flush(d)
                 }
             }
             let room = db.get(d, "rooms", rid)
@@ -3483,20 +3739,19 @@ fn h_room_agent(req: Request) -> Response {
             json.set_str(msg, "thinking_log", "Dalam antrean")
             json.set(msg, "tool_calls", json.list())
             json.set_str(msg, "status", "queued")
-            json.set_int(msg, "created_at", time.now_ms())
+            json.set_int(msg, "created_at", room_next_ts(d, rid))
             let mid = db.insert(d, "room_messages", msg)
             let q = json.object()
             json.set_str(q, "room_id", rid)
             json.set_str(q, "message_id", mid)
             json.set_str(q, "triggered_by", user)
             json.set_str(q, "model_id", if pick.len() > 0 { pick } else { "free-auto" })
-            json.set_str(q, "status", "running")
+            json.set_str(q, "status", "queued")
             json.set_int(q, "created_at", time.now_ms())
-            json.set_int(q, "started_at", time.now_ms())
+            json.set_int(q, "started_at", 0)
             let qid = db.insert(d, "agent_execution_queue", q)
             room_touch(d, me, user)
             db.flush(d)
-            run_room_agent(d, rid, mid, qid, project, user, agent, pick, text)
             let o = json.object()
             json.set_bool(o, "ok", true)
             match db.get(d, "room_messages", mid) {
@@ -3756,7 +4011,16 @@ fn main() -> int {
     let port = io.env("EXFLOW_PORT").unwrap_or("12001").to_int()
     active_port = port
     load_dotenv()
-    http.set_timeout(60000)
+    // Long HTML/PDF answers need more than a minute, and a dropped mobile
+    // connection deserves one retry instead of losing the whole agent round.
+    http.set_timeout(120000)
+    http.set_retry(1, 1200)
+    recover_rooms()
+    // The handle stays in this frame: dropping a task joins it, and a bare
+    // spawn statement would block the server before it can listen.
+    let room_worker = spawn(|| {
+        room_worker_loop()
+    })
     let srv = http.server()
     srv.get("/", h_landing)
     srv.static("/preview/", WORKSPACE)
