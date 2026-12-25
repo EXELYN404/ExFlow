@@ -5,8 +5,33 @@ const ENGINE_PORT = 12001;
 /** In the APK the WebView is not served by the engine, so it talks to it directly. */
 const engineOrigin = () => (isTauri ? `http://127.0.0.1:${ENGINE_PORT}` : '');
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+const HOST_KEY = 'exflow.host_base';
+
+/** Empty means the engine on this device owns the room. */
+export function getHostBase(): string {
+  try {
+    return (localStorage.getItem(HOST_KEY) ?? '').trim().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setHostBase(value: string): string {
+  const typed = value.trim().replace(/\/+$/, '');
+  // Members type the address printed on the invite card, which has no scheme.
+  const clean = typed && !/^https?:\/\//i.test(typed) ? `http://${typed}` : typed;
+  try {
+    if (clean) localStorage.setItem(HOST_KEY, clean);
+    else localStorage.removeItem(HOST_KEY);
+  } catch {
+    /* storage full */
+  }
+  return clean;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, base?: string | null): Promise<T> {
   const url = `/api${path}`;
+  const target = base === undefined ? getHostBase() : (base ?? '');
   let text: string;
   if (isTauri) {
     const { invoke } = await import('@tauri-apps/api/core');
@@ -14,9 +39,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       method,
       path: url,
       body: body === undefined ? null : JSON.stringify(body),
+      base: target || null,
     });
   } else {
-    const res = await fetch(url, {
+    const res = await fetch(target ? `${target}${url}` : url, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -46,6 +72,12 @@ export const api = {
   post: <T>(path: string, body: unknown) => call<T>('POST', path, body),
   put: <T>(path: string, body: unknown) => call<T>('PUT', path, body),
   del: <T>(path: string) => call<T>('DELETE', path),
+};
+
+/** Always the engine on this device, even when the room lives on another one. */
+export const localApi = {
+  get: <T>(path: string) => call<T>('GET', path, undefined, null),
+  post: <T>(path: string, body: unknown) => call<T>('POST', path, body, null),
 };
 
 /** Address other devices on the same network can use; empty outside the APK. */

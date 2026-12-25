@@ -16,7 +16,7 @@ import {
   X,
   Clock,
 } from 'lucide-react';
-import { api, isTauri, lanAddress } from '../lib/api';
+import { api, getHostBase, isTauri, lanAddress, localApi, setHostBase } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
 import { DocumentCard } from '../components/DocumentCard';
 import { parseDocuments } from '../lib/documents';
@@ -261,6 +261,8 @@ function AgentBubble({
 export function RuangPage() {
   const { projects, selected, modelGroups, preferredModel, pickModel } = useExFlow();
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
+  const [hostBase, setHostBaseState] = useState(() => getHostBase());
+  const [hostDraft, setHostDraft] = useState(() => getHostBase());
   const [nameDraft, setNameDraft] = useState('');
   const [roomId, setRoomId] = useState<string>(() => localStorage.getItem(ROOM_KEY) || '');
   const [data, setData] = useState<RoomPayload | null>(null);
@@ -311,7 +313,8 @@ export function RuangPage() {
   useEffect(() => {
     if (right !== 'preview' || !data?.room.project_id) return;
     let cancelled = false;
-    const origin = isTauri ? 'http://127.0.0.1:12001' : '';
+    // The project lives on the host, so its preview is served from there.
+    const origin = getHostBase() || (isTauri ? 'http://127.0.0.1:12001' : '');
     const base = `${origin}/preview/${data.room.project_id}/index.html`;
     const baseTag = `<base href="${origin}/preview/${data.room.project_id}/">`;
     void fetch(base)
@@ -336,7 +339,7 @@ export function RuangPage() {
     return () => {
       cancelled = true;
     };
-  }, [right, data?.room.project_id]);
+  }, [right, data?.room.project_id, hostBase]);
 
   useEffect(() => {
     if (right !== 'preview') return;
@@ -346,7 +349,7 @@ export function RuangPage() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [right, data?.room.project_id]);
+  }, [right, data?.room.project_id, hostBase]);
 
   const [memory, setMemory] = useState<{ context: string; memory: string } | null>(null);
 
@@ -436,6 +439,9 @@ export function RuangPage() {
     if (!identity) return;
     setBusy(true);
     setError('');
+    const previousHost = getHostBase();
+    const host = setHostBase(hostDraft);
+    setHostBaseState(host);
     try {
       const res = await api.post<RoomPayload>('/rooms/join', {
         invite_code: invite.trim(),
@@ -446,6 +452,8 @@ export function RuangPage() {
       setRoomId(res.room.id);
       setData(res);
     } catch (cause) {
+      setHostBase(previousHost);
+      setHostBaseState(previousHost);
       setError(cause instanceof Error ? cause.message : 'Gagal bergabung');
     } finally {
       setBusy(false);
@@ -461,6 +469,8 @@ export function RuangPage() {
     }
     setBusy(true);
     setError('');
+    setHostBase('');
+    setHostBaseState('');
     try {
       const res = await api.post<RoomPayload>('/rooms', {
         project_id: project,
@@ -480,6 +490,27 @@ export function RuangPage() {
     }
   };
 
+  // A room that lives on another device runs its turns here, with this
+  // device's model and key, and writes back through the host.
+  const runHere = (roomId: string, messageId: string, agentId: string, modelId: string) => {
+    const host = getHostBase();
+    if (!host || !identity) return false;
+    void localApi
+      .post('/rooms/exec', {
+        host,
+        room_id: roomId,
+        user_id: identity.id,
+        user_name: identity.name,
+        message_id: messageId,
+        agent: agentId,
+        model_id: modelId,
+      })
+      .catch(() => {
+        /* the host marks the run interrupted when the lease expires */
+      });
+    return true;
+  };
+
   const send = async () => {
     if (!identity || !data || !text.trim() || busy) return;
     if (mention && running) {
@@ -492,7 +523,12 @@ export function RuangPage() {
     setText('');
     try {
       if (mention) {
-        await api.post(`/rooms/${data.room.id}/agent`, body);
+        const device = !!getHostBase();
+        const created = await api.post<{ message?: { id?: string } }>(`/rooms/${data.room.id}/agent`, {
+          ...body,
+          executor: device ? 'device' : 'host',
+        });
+        if (device && created?.message?.id) runHere(data.room.id, created.message.id, body.agent, body.model_id);
         setMention(null);
       } else {
         await api.post(`/rooms/${data.room.id}/message`, { user_id: identity.id, text: body.text });
@@ -510,6 +546,7 @@ export function RuangPage() {
     if (!identity || !data) return;
     try {
       await api.post(`/rooms/${data.room.id}/resume`, { user_id: identity.id, message_id: message.id });
+      runHere(data.room.id, message.id, message.agent ?? agent, message.agent_model ?? preferredModel);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Gagal melanjutkan pekerjaan');
@@ -640,10 +677,23 @@ export function RuangPage() {
             </div>
           ) : (
             <div className="mt-3 rounded-[12px] bg-elevated px-3 py-2.5">
-              <p className="text-[11px] font-semibold text-ink">Jaringan lokal</p>
-              <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-                Tautan room memakai alamat Wi-Fi perangkat ini. Tidak ada login selain kode undangan,
-                jadi bagikan hanya di jaringan tepercaya. Mode tunnel belum tersedia di Android.
+              <p className="text-[11px] font-semibold text-ink">Alamat host</p>
+              {lan ? (
+                <button
+                  type="button"
+                  onClick={() => void copy(`http://${lan}:12001`, 'host')}
+                  className="mt-1.5 w-full rounded-[10px] bg-canvas py-2 font-mono text-[12px] text-ink active:scale-[0.995]"
+                >
+                  {copied === 'host' ? 'Tersalin' : `http://${lan}:12001`}
+                </button>
+              ) : (
+                <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
+                  Alamat jaringan belum terbaca. Sambungkan Wi-Fi lalu muat ulang.
+                </p>
+              )}
+              <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+                Anggota mengetik alamat ini di kolom alamat host. Tanpa login selain kode undangan,
+                jadi bagikan hanya di jaringan tepercaya.
               </p>
             </div>
           )}
@@ -723,6 +773,19 @@ export function RuangPage() {
               Gabung
             </button>
           </div>
+          <label className="mt-2.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-silver">
+            Alamat host
+          </label>
+          <input
+            value={hostDraft}
+            onChange={(event) => setHostDraft(event.target.value)}
+            placeholder="192.168.1.5:12001"
+            className="mt-1 w-full rounded-[12px] bg-elevated px-3 py-2.5 font-mono text-[12px] text-ink outline-none placeholder:font-sans placeholder:text-silver"
+          />
+          <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
+            Kosongkan bila room ada di perangkat ini. Isi alamat yang tertera di kartu undangan host,
+            lalu pekerjaan dijalankan di perangkat Anda sendiri.
+          </p>
         </div>
 
         {error && <p className="mt-3 text-[11.5px] leading-relaxed text-danger">{error}</p>}
@@ -992,7 +1055,15 @@ export function RuangPage() {
     if (!identity || !data || !previewError) return;
     const text = `Error terdeteksi di Live Preview. Perbaiki lalu jalankan ulang:\n\n${previewError}`;
     setPreviewError('');
-    await api.post(`/rooms/${data.room.id}/agent`, { user_id: identity.id, text, model_id: preferredModel, agent });
+    const device = !!getHostBase();
+    const created = await api.post<{ message?: { id?: string } }>(`/rooms/${data.room.id}/agent`, {
+      user_id: identity.id,
+      text,
+      model_id: preferredModel,
+      agent,
+      executor: device ? 'device' : 'host',
+    });
+    if (device && created?.message?.id) runHere(data.room.id, created.message.id, agent, preferredModel);
   };
 
   const publish = async () => {
@@ -1076,6 +1147,7 @@ export function RuangPage() {
             <p className="truncate text-[12px] font-semibold text-ink">{data.room.name}</p>
             <p className="truncate text-[9px] text-silver">
               {data.room.project_id} · {data.members.length} anggota · {role}
+              {hostBase ? ` · host ${hostBase.replace(/^https?:\/\//, '')}` : ' · di perangkat ini'}
             </p>
           </div>
           {data.queue.some((item) => item.status === 'running') && writable ? (

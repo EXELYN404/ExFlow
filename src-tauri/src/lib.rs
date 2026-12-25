@@ -31,9 +31,18 @@ fn engine_up() -> bool {
 
 /// Forwards UI calls to the Lyn sidecar. The WebView never opens a socket.
 #[tauri::command]
-async fn lyn_request(method: String, path: String, body: Option<String>) -> Result<String, String> {
+async fn lyn_request(
+    method: String,
+    path: String,
+    body: Option<String>,
+    base: Option<String>,
+) -> Result<String, String> {
     let client = reqwest::Client::new();
-    let url = format!("{}{}", engine_url(), path);
+    let origin = match base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(host) => host.trim_end_matches('/').to_string(),
+        None => engine_url(),
+    };
+    let url = format!("{}{}", origin, path);
     let mut req = match method.as_str() {
         "POST" => client.post(&url),
         "PUT" => client.put(&url),
