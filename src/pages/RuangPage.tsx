@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  AtSign,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   Copy,
@@ -11,6 +13,7 @@ import {
   Radio,
   RefreshCw,
   Users,
+  X,
 } from 'lucide-react';
 import { api, isTauri, lanAddress } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
@@ -21,6 +24,8 @@ import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
 import { RichText } from '../components/Code';
 import { Segmented, Sheet } from '../components/Ui';
+import { AgentLogo } from '../components/Logos';
+import { AGENTS } from '../data/agents';
 import type { AgentId } from '../lib/types';
 
 type Role = 'owner' | 'member' | 'viewer';
@@ -221,8 +226,10 @@ export function RuangPage() {
   const [lan, setLan] = useState('');
   const [roomName, setRoomName] = useState('');
   const [text, setText] = useState('');
-  const [asAgent, setAsAgent] = useState(true);
+  const [mention, setMention] = useState<AgentId | null>(null);
   const [agent, setAgent] = useState<AgentId>('kilo');
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [clock, setClock] = useState(() => Date.now());
   const [modelOpen, setModelOpen] = useState(false);
   const [pane, setPane] = useState<'chat' | 'team' | 'live'>('chat');
   const [right, setRight] = useState<'preview' | 'code' | 'tasks'>('preview');
@@ -294,6 +301,37 @@ export function RuangPage() {
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [right, data?.room.project_id]);
+
+  const [memory, setMemory] = useState<{ context: string; memory: string } | null>(null);
+
+  useEffect(() => {
+    if (pane !== 'team' || !data || !identity) return;
+    let alive = true;
+    api
+      .get<{ context: string; memory: string }>(`/rooms/${data.room.id}/context?user_id=${identity.id}`)
+      .then((res) => {
+        if (alive) setMemory(res);
+      })
+      .catch(() => {
+        if (alive) setMemory(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pane, data?.room.id, identity, data?.messages.length]);
+
+  const running = data?.messages.find((m) => m.status === 'streaming' || m.status === 'queued') ?? null;
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running?.id]);
+
+  const elapsed = (from: number) => {
+    const total = Math.max(0, Math.floor((clock - from) / 1000));
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  };
 
   const current = useMemo(
     () => modelGroups.flatMap((group) => group.models).find((item) => item.id === preferredModel) ?? modelGroups[0]?.models[0],
@@ -398,14 +436,24 @@ export function RuangPage() {
 
   const send = async () => {
     if (!identity || !data || !text.trim() || busy) return;
-    const body = { user_id: identity.id, text: text.trim(), model_id: preferredModel, agent };
+    if (mention && running) {
+      setError('Agen lain sedang bekerja di room ini. Tunggu sampai selesai, lalu panggil lagi.');
+      return;
+    }
+    const body = { user_id: identity.id, text: text.trim(), model_id: preferredModel, agent: mention ?? agent };
     setBusy(true);
+    const draft = text;
     setText('');
     try {
-      if (asAgent) await api.post(`/rooms/${data.room.id}/agent`, body);
-      else await api.post(`/rooms/${data.room.id}/message`, { user_id: identity.id, text: body.text });
+      if (mention) {
+        await api.post(`/rooms/${data.room.id}/agent`, body);
+        setMention(null);
+      } else {
+        await api.post(`/rooms/${data.room.id}/message`, { user_id: identity.id, text: body.text });
+      }
       await load();
     } catch (cause) {
+      setText(draft);
       setError(cause instanceof Error ? cause.message : 'Pesan gagal dikirim');
     } finally {
       setBusy(false);
@@ -703,6 +751,26 @@ export function RuangPage() {
 
       <div className="rounded-[16px] bg-surface p-3">
         <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
+          <Brain size={11} /> Memori room
+        </p>
+        {memory?.memory?.trim() ? (
+          <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-[10px] leading-relaxed text-muted">
+            {memory.memory}
+          </p>
+        ) : (
+          <p className="mt-1.5 text-[10.5px] leading-relaxed text-silver">
+            Belum ada catatan. Memori terisi otomatis setiap kali agen menyelesaikan tugas di proyek ini.
+          </p>
+        )}
+        {memory?.context?.trim() ? (
+          <p className="mt-2 border-t border-hairline pt-2 text-[9.5px] leading-relaxed text-silver">
+            {memory.context.split('\n').filter(Boolean).length} baris percakapan terakhir ikut dibaca agen.
+          </p>
+        ) : null}
+      </div>
+
+      <div className="rounded-[16px] bg-surface p-3">
+        <p className="flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-silver">
           <Lock size={11} /> Kunci file
         </p>
         {data.locks.length === 0 ? (
@@ -766,31 +834,65 @@ export function RuangPage() {
       <div className="shrink-0 border-t border-hairline px-2.5 pb-2.5 pt-2">
         {writable ? (
           <>
-            <div className="mb-1.5 flex items-center gap-1.5">
-              <Segmented
-                value={asAgent ? 'agent' : 'human'}
-                onChange={(next) => setAsAgent(next === 'agent')}
-                options={[
-                  { value: 'agent', label: 'Agen' },
-                  { value: 'human', label: 'Diskusi' },
-                ]}
-              />
-              {asAgent && (
-                <button
-                  type="button"
-                  onClick={() => setModelOpen(true)}
-                  className="ml-auto flex min-w-0 items-center gap-1 rounded-full bg-elevated px-2 py-1 text-[10px] font-medium text-ink"
-                >
-                  <span className="truncate">{current?.name ?? 'Model'}</span>
-                  {current?.is_free && <FreeBadge small />}
-                  <ChevronDown size={10} className="text-muted" />
-                </button>
-              )}
-            </div>
-            <div className="flex items-end gap-2 rounded-[14px] bg-elevated p-1.5">
+            {running && (
+              <div className="mb-1.5 flex items-center gap-1.5 rounded-[10px] bg-elevated px-2.5 py-1.5">
+                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warning" />
+                <span className="min-w-0 flex-1 truncate text-[10px] text-muted">
+                  <span className="font-semibold text-ink">{running.model_label || running.agent || 'Agen'}</span>{' '}
+                  sedang bekerja{running.user_name ? ` · dipanggil ${running.user_name}` : ''}
+                </span>
+                <span className="shrink-0 font-mono text-[9.5px] text-silver">{elapsed(running.created_at)}</span>
+              </div>
+            )}
+
+            {mention && (
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-white/[0.07] py-1 pl-1 pr-1.5 text-[10px] font-medium text-ink">
+                  <AgentLogo agent={AGENTS.find((item) => item.id === mention) ?? AGENTS[0]} size={16} />
+                  <span className="truncate">{AGENTS.find((item) => item.id === mention)?.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setModelOpen(true)}
+                    className="flex min-w-0 items-center gap-1 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-muted"
+                  >
+                    <span className="max-w-[104px] truncate">{current?.name ?? 'Model'}</span>
+                    <ChevronDown size={9} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMention(null)}
+                    aria-label="Batalkan panggilan agen"
+                    className="grid h-4 w-4 place-items-center rounded-full bg-white/10 text-muted"
+                  >
+                    <X size={9} />
+                  </button>
+                </span>
+                <span className="truncate text-[9.5px] text-silver">
+                  {running ? 'Tunggu giliran' : 'Agen memakai konteks room ini'}
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-end gap-1.5 rounded-[14px] bg-elevated p-1.5">
+              <button
+                type="button"
+                onClick={() => setAgentOpen(true)}
+                aria-label="Panggil agen"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] text-muted transition active:scale-95"
+              >
+                <AtSign size={15} />
+              </button>
               <textarea
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (/(^|\s)@$/.test(next)) {
+                    setText(next.replace(/@$/, ''));
+                    setAgentOpen(true);
+                    return;
+                  }
+                  setText(next);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
@@ -799,41 +901,21 @@ export function RuangPage() {
                 }}
                 rows={1}
                 placeholder={
-                  asAgent
-                    ? data.queue.some((item) => item.status === 'running')
-                      ? 'Agen sedang bekerja di room ini…'
-                      : `Instruksi untuk ${agent}…`
-                    : 'Tulis pesan untuk tim…'
+                  mention
+                    ? `Tugas untuk ${AGENTS.find((item) => item.id === mention)?.name ?? 'agen'}…`
+                    : 'Tulis pesan, atau @ agen'
                 }
-                className="max-h-28 min-h-[34px] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
+                className="max-h-28 min-h-[34px] flex-1 resize-none bg-transparent px-1 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-silver"
               />
               <button
                 type="button"
-                disabled={
-                  busy || !text.trim() || (asAgent && data.queue.some((item) => item.status === 'running'))
-                }
+                disabled={busy || !text.trim() || (Boolean(mention) && Boolean(running))}
                 onClick={() => void send()}
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-ink text-canvas disabled:opacity-30"
               >
                 <ArrowUp size={15} strokeWidth={2.4} />
               </button>
             </div>
-            {asAgent && (
-              <div className="mt-1.5 flex gap-1">
-                {(['kilo', 'opencode', 'openhands'] as AgentId[]).map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setAgent(id)}
-                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-medium ${
-                      agent === id ? 'bg-ink text-canvas' : 'bg-elevated text-muted'
-                    }`}
-                  >
-                    {id}
-                  </button>
-                ))}
-              </div>
-            )}
           </>
         ) : (
           <p className="rounded-[12px] bg-elevated px-3 py-2 text-center text-[10.5px] text-muted">
@@ -976,6 +1058,43 @@ export function RuangPage() {
           {error}
         </p>
       )}
+
+      <Sheet
+        open={agentOpen}
+        onClose={() => setAgentOpen(false)}
+        title="Panggil agen"
+        subtitle="Pilih agen dulu, lalu pilih modelnya."
+      >
+        <div className="space-y-1.5">
+          {AGENTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setMention(item.id);
+                setAgent(item.id);
+                setAgentOpen(false);
+                setModelOpen(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-[14px] bg-surface px-3 py-2.5 text-left transition active:scale-[.99]"
+            >
+              <AgentLogo agent={item} size={30} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[12.5px] font-semibold text-ink">{item.name}</span>
+                <span className="block truncate text-[10.5px] text-muted">{item.tagline}</span>
+              </span>
+              {mention === item.id ? (
+                <Check size={13} className="shrink-0 text-ink" />
+              ) : (
+                <ChevronDown size={12} className="shrink-0 -rotate-90 text-silver" />
+              )}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 px-1 text-[9.5px] leading-relaxed text-silver">
+          Agen membaca seluruh percakapan room dan memori proyek, jadi semua anggota memakai konteks yang sama.
+        </p>
+      </Sheet>
 
       <ModelSelector
         groups={modelGroups}
