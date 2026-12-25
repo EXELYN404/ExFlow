@@ -38,7 +38,7 @@ documents on write.
 ### `room_messages`
 ```json
 { "id": "msg_9f31", "room_id": "rm_ab12cd", "sender_type": "agent",
-  "user_id": "u_budi", "user_name": "Budi", "agent_model": "openhands-deepseek-v41",
+  "user_id": "u_budi", "user_name": "Budi", "agent_model": "<agent>-<model>",
   "model_label": "DeepSeek V4.1 Flash", "is_free_model": true,
   "content": "Saya rapikan struktur folder…", "thinking_log": "…",
   "tool_calls": [{ "name": "write", "path": "src/app.js", "ok": true }],
@@ -51,14 +51,14 @@ documents on write.
 ### `agent_execution_queue`
 ```json
 { "id": "run_71ba", "room_id": "rm_ab12cd", "message_id": "msg_9f31",
-  "triggered_by": "u_budi", "model_id": "openhands-deepseek-v41",
+  "triggered_by": "u_budi", "model_id": "<agent>-<model>",
   "status": "running", "created_at": 1766570040000, "started_at": 1766570040500 }
 ```
 
 ### `workspace_file_locks`
 ```json
 { "id": "toko-sepatu-584747:src/app.js", "project_id": "toko-sepatu-584747",
-  "file_path": "src/app.js", "locked_by_agent": "openhands",
+  "file_path": "src/app.js", "locked_by_agent": "<agent>",
   "locked_by_user": "u_budi", "expires_at": 1766570160000 }
 ```
 

@@ -160,7 +160,7 @@ jobs:
           unzip -l "$APK" | grep -q 'assets/dist/index.html' || fail "assets/dist/index.html missing"
           unzip -l "$APK" | grep -Eq 'assets/dist/assets/[^ ]+\.js' || fail "JS bundle missing"
           unzip -l "$APK" | grep -Eq 'assets/dist/assets/[^ ]+\.css' || fail "CSS bundle missing"
-          unzip -l "$APK" | grep -q 'assets/dist/assets/openhands-' || fail "OpenHands logo missing"
+          unzip -l "$APK" | grep -q 'assets/dist/assets/agent-cloud-' || fail "agent logo missing"
           JS="$(unzip -Z1 "$APK" | grep -E '^assets/dist/assets/index-.*\.js$' | head -1)"
           [ -n "$JS" ] || fail "main JS entry missing"
           for brand in Kilo OpenCode; do

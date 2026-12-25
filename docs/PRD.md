@@ -27,11 +27,11 @@ Every agent run can pick its own model, and every free option is visible first.
 
 ### Free entries (current)
 `Auto Free` (ExFlow free chain), `Pollinations OpenAI`, `DeepSeek V4.1 Flash`
-and `DeepSeek V4 Flash` (free with an OpenHands account), `Grok Code` and
+and `DeepSeek V4 Flash` (free with a managed ExFlow account), `Grok Code` and
 `Big Pickle` (OpenCode Zen free tier, frequently rate limited).
 
 ### Paid entries (current)
-`Claude Sonnet 4.5`, `GPT-5` (OpenHands LLM proxy), `OpenRouter Auto`,
+`Claude Sonnet 4.5`, `GPT-5` (ExFlow LLM proxy), `OpenRouter Auto`,
 `Gemini 2.0 Flash`.
 
 ## 2. Collaborative Rooms (specified, not built)

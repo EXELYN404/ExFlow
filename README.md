@@ -28,7 +28,7 @@ Sebelum diunggah, `.github/workflows/android.yml` menjalankan empat gerbang audi
 dan berhenti kalau salah satu gagal:
 
 1. ukuran APK wajar dan muatan native (`libexflow*`) di atas 18 MB;
-2. `assets/dist/index.html`, bundel JS/CSS, serta logo Kilo, OpenCode, dan OpenHands ada;
+2. `assets/dist/index.html`, bundel JS/CSS, dan logo tiap persona agen ada;
 3. `lib/arm64-v8a/libexflow-server.so` (engine Lyn) dan `libexflow_lib.so` (Rust) ada;
 4. `apksigner verify` melaporkan skema v2 dan v3 aktif, dan `zipalign -c` lolos;
 5. `usesCleartextTraffic` aktif (preview engine lewat `127.0.0.1`) dan
@@ -57,7 +57,7 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
 - **Proyek** — buat folder baru (index.html, styles/app.css, scripts/app.js,
   assets/, README, .gitignore), lihat struktur file, baca isi file, ekspor ZIP,
   tandai selesai, hapus dari disk.
-- **Agent** — tiga persona (Kilo, OpenCode, OpenHands) punya tombol **Masuk** sendiri:
+- **Agent** — tiga persona agen, masing-masing dengan tombol **Masuk** sendiri:
   kunci diuji ke provider lebih dulu, disimpan per agen, dan hanya dipakai agen itu.
   Tanpa kunci, agen memakai akun OpenRouter yang login atau rute gratis. Agen memakai provider
   OpenAI-compatible yang kamu isi sendiri. Agen membalas dengan blok
