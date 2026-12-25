@@ -4237,6 +4237,8 @@ fn room_worker_tick() -> bool {
 }
 
 fn room_worker_loop() -> int {
+    // A host that hands every run to its members sets EXFLOW_LOCAL_WORKER=0.
+    if env_or("EXFLOW_LOCAL_WORKER", "1") == "0" { return 0 }
     for tick in 0..100000000 {
         if !room_worker_tick() { time.sleep_ms(400) }
     }
@@ -4420,6 +4422,468 @@ fn h_room_agent(req: Request) -> Response {
     }
 }
 
+
+// ------------------------------------------------- remote run (device) ------
+// The member who presses the button can run the turn on their own device: the
+// model call and the API key stay local, while file tools travel back to the
+// host that owns the project folder. The host keeps the lease and the log.
+
+const REMOTE_ROUNDS: int = 10
+
+fn rj_post(url: str, body: Json) -> Json {
+    match http.post(url, json.encode(body), auth_headers("")) {
+        ok(r) => {
+            let parsed = json.parse_or(r.text(), json.object())
+            if json.len(parsed) == 0 {
+                let o = json.object()
+                json.set_bool(o, "ok", false)
+                json.set_str(o, "error", "Balasan host tidak terbaca")
+                return o
+            }
+            return parsed
+        },
+        err(e) => {
+            let o = json.object()
+            json.set_bool(o, "ok", false)
+            json.set_str(o, "error", e)
+            return o
+        }
+    }
+}
+
+fn rj_get(url: str) -> Json {
+    match http.get(url, auth_headers("")) {
+        ok(r) => {
+            let parsed = json.parse_or(r.text(), json.object())
+            if json.len(parsed) == 0 {
+                let o = json.object()
+                json.set_bool(o, "ok", false)
+                json.set_str(o, "error", "Balasan host tidak terbaca")
+                return o
+            }
+            return parsed
+        },
+        err(e) => {
+            let o = json.object()
+            json.set_bool(o, "ok", false)
+            json.set_str(o, "error", e)
+            return o
+        }
+    }
+}
+
+fn remote_tool(host: str, rid: str, user: str, name: str, path: str, body: str) -> Json {
+    let out = json.object()
+    json.set_str(out, "tool", name)
+    json.set_str(out, "path", path)
+    let base = host + "/api/rooms/" + rid
+    if name == "read_file" {
+        let r = rj_get(base + "/file?user_id=" + url_encode(user) + "&path=" + url_encode(path))
+        json.set_bool(out, "ok", jbool(r, "ok"))
+        json.set_str(out, "detail", if jbool(r, "ok") { jstr(r, "content") } else { jstr(r, "error") })
+        return out
+    }
+    if name == "list_dir" {
+        let r = rj_get(base + "/tree?user_id=" + url_encode(user))
+        json.set_bool(out, "ok", jbool(r, "ok"))
+        json.set_str(out, "detail", if jbool(r, "ok") { jstr(r, "tree") } else { jstr(r, "error") })
+        return out
+    }
+    if name == "write_file" {
+        let req = json.object()
+        json.set_str(req, "user_id", user)
+        json.set_str(req, "path", path)
+        json.set_str(req, "content", body)
+        let r = rj_post(base + "/file", req)
+        json.set_bool(out, "ok", jbool(r, "ok"))
+        json.set_str(out, "detail", if jbool(r, "ok") { jstr(r, "detail") } else { jstr(r, "error") })
+        return out
+    }
+    json.set_bool(out, "ok", false)
+    json.set_str(out, "detail", "Alat " + name + " belum bisa dipakai saat run jalan di perangkat")
+    return out
+}
+
+fn exec_tools_remote(host: str, rid: str, user: str, content: str) -> Json {
+    let results = json.list()
+    let events = json.list()
+    let mut total = 0
+    let mut changed = 0
+    let mut rest = content
+    for guard in 0..8 {
+        let open = rest.index_of("<tool ")
+        if open < 0 { break }
+        let after = rest.slice(open, rest.len())
+        let gt = after.index_of(">")
+        if gt < 0 { break }
+        let close = after.index_of("</tool>")
+        if close < 0 { break }
+        let head = after.slice(0, gt)
+        let body = after.slice(gt + 1, close)
+        let name = attr(head, "name")
+        let path = attr(head, "path")
+        let res = remote_tool(host, rid, user, name, path, body)
+        let ev = json.object()
+        json.set_str(ev, "name", name)
+        json.set_str(ev, "path", path)
+        json.set_bool(ev, "ok", jbool(res, "ok"))
+        json.set_str(ev, "detail", clip_text(jstr(res, "detail"), 300))
+        json.push(events, ev)
+        json.push(results, res)
+        total = total + 1
+        if jbool(res, "ok") && name == "write_file" { changed = changed + 1 }
+        rest = after.slice(close + 7, after.len())
+    }
+    let out = json.object()
+    json.set_int(out, "total", total)
+    json.set_int(out, "changed", changed)
+    json.set(out, "results", results)
+    json.set(out, "events", events)
+    return out
+}
+
+fn remote_progress(host: str, rid: str, user: str, run_id: str, content: str, thinking: str, events: Json) -> str {
+    let req = json.object()
+    json.set_str(req, "user_id", user)
+    json.set_str(req, "run_id", run_id)
+    json.set_str(req, "content", content)
+    json.set_str(req, "thinking", thinking)
+    json.set(req, "events", events)
+    let r = rj_post(host + "/api/rooms/" + rid + "/progress", req)
+    if !jbool(r, "ok") { return "lost" }
+    return jstr(r, "status")
+}
+
+fn run_remote_agent(host: str, rid: str, user: str, uname: str, mid: str, agent: str, pick: str) -> Json {
+    let claim_req = json.object()
+    json.set_str(claim_req, "user_id", user)
+    json.set_str(claim_req, "user_name", uname)
+    json.set_str(claim_req, "message_id", mid)
+    let claim = rj_post(host + "/api/rooms/" + rid + "/claim", claim_req)
+    if !jbool(claim, "ok") { return claim }
+    let run_id = jstr(claim, "run_id")
+    let project = jstr(claim, "project_id")
+    let prompt = jstr(claim, "prompt")
+    let ask = jstr(claim, "ask")
+    let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
+    let model = model_for(conf)
+    let msgs = json.list()
+    json.push(msgs, chat_msg("system", system_prompt(agent, project, prompt)))
+    json.push(msgs, chat_msg("user", if ask.len() > 0 { ask } else { prompt }))
+    let live = CONF_DIR + "/live/remote-" + mid + ".txt"
+    let mut content = ""
+    let mut thinking = "Menunggu " + model
+    let mut events = json.list()
+    let mut touched = 0
+    let mut round = 0
+    let mut status = "done"
+    while round < REMOTE_ROUNDS {
+        let seen = remote_progress(host, rid, user, run_id, content, thinking, events)
+        if seen == "cancelled" { status = "cancelled"; break }
+        if seen == "lost" { status = "error"; thinking = "Koneksi ke host terputus"; break }
+        let _w = fs.write(live, "")
+        let res = chat_complete_stream(conf, msgs, 0, live)
+        if !jbool(res, "ok") {
+            status = "error"
+            thinking = "Berhenti: " + clip_text(jstr(res, "error"), 240)
+            break
+        }
+        let piece = jstr(res, "content").trim()
+        content = if content.len() == 0 { piece } else { content + "\n\n" + piece }
+        json.push(msgs, chat_msg("assistant", piece))
+        let run = exec_tools_remote(host, rid, user, piece)
+        for ev in json.get_list(run, "events") { json.push(events, ev) }
+        touched = touched + jint(run, "changed")
+        thinking = "Langkah " + (round + 1).to_str() + " · " + model
+        round = round + 1
+        if jint(run, "total") == 0 { break }
+    }
+    let fin = json.object()
+    json.set_str(fin, "user_id", user)
+    json.set_str(fin, "run_id", run_id)
+    json.set_str(fin, "status", status)
+    json.set_str(fin, "content", content)
+    json.set_str(fin, "thinking", thinking)
+    json.set(fin, "events", events)
+    json.set_int(fin, "touched", touched)
+    json.set_str(fin, "model", model)
+    return rj_post(host + "/api/rooms/" + rid + "/finish", fin)
+}
+
+fn h_room_exec(req: Request) -> Response {
+    let b = body_json(req)
+    let mut host = jstr(b, "host").trim()
+    while host.ends_with("/") { host = host.slice(0, host.len() - 1) }
+    let rid = jstr(b, "room_id").trim()
+    let user = jstr(b, "user_id").trim()
+    let uname = jstr(b, "user_name").trim()
+    let mid = jstr(b, "message_id").trim()
+    let mut agent = jstr(b, "agent").trim()
+    let pick = jstr(b, "model_id").trim()
+    if !valid_agent_id(agent) { agent = "kilo" }
+    if host.len() == 0 || rid.len() == 0 || user.len() == 0 || mid.len() == 0 {
+        return fail(400, "empty", "host, room_id, user_id, dan message_id wajib diisi")
+    }
+    let res = run_remote_agent(host, rid, user, uname, mid, agent, pick)
+    if !jbool(res, "ok") {
+        let code = jint(res, "status")
+        if code == 0 { return ok_json(json.encode(res)) }
+        return fail(code, "host", jstr(res, "error"))
+    }
+    return ok_json(json.encode(res))
+}
+
+fn h_room_claim(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let uname = jstr(b, "user_name").trim()
+    let mid = jstr(b, "message_id").trim()
+    if mid.len() == 0 { return fail(400, "empty", "message_id kosong") }
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa menjalankan agen") }
+            let now = time.now_ms()
+            let mut qid = ""
+            let mut qrow = json.object()
+            let mut busy = false
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "room_id") != rid { continue }
+                let st = jstr(row, "status")
+                if st == "queued" && jstr(row, "message_id") == mid {
+                    qid = jstr(row, "id")
+                    qrow = row
+                }
+                // A run whose heartbeat stopped is dead, not busy.
+                if st == "running" {
+                    let hb = jint(row, "heartbeat_at")
+                    if hb > 0 && now - hb < ROOM_LEASE_MS { busy = true }
+                }
+            }
+            if qid.len() == 0 {
+                if busy { return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.") }
+                return fail(404, "no_run", "Tidak ada antrean untuk pesan ini")
+            }
+            if busy { return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.") }
+            let who = if uname.len() > 0 { uname } else { jstr(me, "name") }
+            json.set_str(qrow, "status", "running")
+            json.set_int(qrow, "started_at", if jint(qrow, "started_at") > 0 { jint(qrow, "started_at") } else { now })
+            json.set_str(qrow, "executor_user", user)
+            json.set_str(qrow, "executor_name", who)
+            json.set_str(qrow, "executor_mode", "device")
+            json.set_int(qrow, "heartbeat_at", now)
+            db.update(d, "agent_execution_queue", qid, qrow)
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            let mut msg = json.object()
+            match db.get(d, "room_messages", mid) {
+                some(m) => { msg = m },
+                none => { }
+            }
+            let agent = jstr(msg, "agent")
+            let prompt = jstr(msg, "prompt")
+            let prior = jstr(msg, "content")
+            json.set_str(msg, "status", "streaming")
+            json.set_str(msg, "thinking_log", "Dijalankan di perangkat " + who)
+            db.update(d, "room_messages", mid, msg)
+            room_touch(d, me, user)
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "run_id", qid)
+            json.set_str(o, "project_id", project)
+            json.set_str(o, "agent", if agent.len() > 0 { agent } else { "kilo" })
+            json.set_str(o, "model_id", jstr(qrow, "model_id"))
+            json.set_str(o, "prompt", prompt)
+            json.set_str(o, "ask", room_ask(rid, mid, project, user, prompt, prior))
+            json.set_int(o, "attempt", jint(qrow, "attempt"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn room_run_row(d: Db, rid: str, run_id: str) -> Json {
+    match db.get(d, "agent_execution_queue", run_id) {
+        some(q) => {
+            if jstr(q, "room_id") == rid { return q }
+            return json.object()
+        },
+        none => return json.object()
+    }
+}
+
+fn h_room_heartbeat(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let run_id = jstr(b, "run_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            if json.len(room_member(d, rid, user)) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let q = room_run_row(d, rid, run_id)
+            if json.len(q) == 0 { return fail(404, "no_run", "Run tidak ditemukan") }
+            json.set_int(q, "heartbeat_at", time.now_ms())
+            db.update(d, "agent_execution_queue", run_id, q)
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "status", room_msg_status(jstr(q, "message_id")))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_progress(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let run_id = jstr(b, "run_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            if json.len(room_member(d, rid, user)) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let q = room_run_row(d, rid, run_id)
+            if json.len(q) == 0 { return fail(404, "no_run", "Run tidak ditemukan") }
+            json.set_int(q, "heartbeat_at", time.now_ms())
+            db.update(d, "agent_execution_queue", run_id, q)
+            db.flush(d)
+            let mid = jstr(q, "message_id")
+            let evs = json.list()
+            for ev in json.get_list(b, "events") { json.push(evs, ev) }
+            room_msg_update(mid, jstr(b, "content"), "streaming", jstr(b, "thinking"), evs)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "status", room_msg_status(mid))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_finish(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let run_id = jstr(b, "run_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            if json.len(room_member(d, rid, user)) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let q = room_run_row(d, rid, run_id)
+            if json.len(q) == 0 { return fail(404, "no_run", "Run tidak ditemukan") }
+            let mid = jstr(q, "message_id")
+            let mut status = jstr(b, "status").trim()
+            if status != "done" && status != "error" && status != "cancelled" { status = "done" }
+            let thinking = jstr(b, "thinking")
+            let evs = json.list()
+            for ev in json.get_list(b, "events") { json.push(evs, ev) }
+            room_msg_update(mid, jstr(b, "content"), status, thinking, evs)
+            room_queue_done(run_id, status)
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            let mut msg = json.object()
+            match db.get(d, "room_messages", mid) {
+                some(m) => { msg = m },
+                none => { }
+            }
+            let mut note = "gagal: " + thinking
+            if status == "done" { note = "selesai" }
+            if status == "cancelled" { note = "dihentikan pemanggil" }
+            room_memory_add(project, jstr(msg, "agent"), jstr(q, "executor_name"), jstr(msg, "prompt"), note, jint(b, "touched"))
+            touch_project(project, true)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "status", status)
+            json.set_str(o, "message_id", mid)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_file(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let user = req.query("user_id").unwrap_or("").trim()
+    let path = req.query("path").unwrap_or("").trim()
+    match rooms_db() {
+        ok(d) => {
+            if json.len(room_member(d, rid, user)) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            let res = run_tool(project_root(project), "read_file", path, "")
+            let o = json.object()
+            json.set_bool(o, "ok", jbool(res, "ok"))
+            if jbool(res, "ok") {
+                json.set_str(o, "content", jstr(res, "detail"))
+            } else {
+                json.set_str(o, "error", jstr(res, "detail"))
+            }
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_file_write(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let path = jstr(b, "path").trim()
+    let content = jstr(b, "content")
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa menulis file") }
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            let res = run_tool(project_root(project), "write_file", path, content)
+            if !jbool(res, "ok") { return fail(400, "write_failed", jstr(res, "detail")) }
+            room_touch(d, me, user)
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "detail", jstr(res, "detail"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
+fn h_room_tree(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let user = req.query("user_id").unwrap_or("").trim()
+    match rooms_db() {
+        ok(d) => {
+            if json.len(room_member(d, rid, user)) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { }
+            }
+            let res = run_tool(project_root(project), "list_dir", ".", "")
+            let o = json.object()
+            json.set_bool(o, "ok", jbool(res, "ok"))
+            json.set_str(o, "tree", jstr(res, "detail"))
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
 
 // ---------------------------------------------------------- licenses (v1) ---
 fn lic_db() -> Result<Db> {
@@ -4730,6 +5194,16 @@ fn main() -> int {
     srv.get("/api/rooms/:id/context", h_room_context)
     srv.post("/api/rooms/:id/message", h_room_message)
     srv.post("/api/rooms/:id/agent", h_room_agent)
+    srv.post("/api/rooms/exec", h_room_exec)
+    srv.post("/api/rooms/:id/claim", h_room_claim)
+    srv.post("/api/rooms/:id/heartbeat", h_room_heartbeat)
+    srv.post("/api/rooms/:id/progress", h_room_progress)
+    srv.post("/api/rooms/:id/finish", h_room_finish)
+    srv.get("/api/rooms/:id/file", h_room_file)
+    srv.put("/api/rooms/:id/file", h_room_file_write)
+    // Device executors post the same payload; keep both verbs on one path.
+    srv.post("/api/rooms/:id/file", h_room_file_write)
+    srv.get("/api/rooms/:id/tree", h_room_tree)
     srv.post("/api/rooms/:id/role", h_room_role)
     srv.post("/api/rooms/:id/cancel", h_room_cancel)
     srv.post("/api/rooms/:id/resume", h_room_resume)

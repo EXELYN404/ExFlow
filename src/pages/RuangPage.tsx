@@ -69,7 +69,7 @@ type RoomPayload = {
   members: Member[];
   messages: RoomMessage[];
   locks: RoomLock[];
-  queue: { status: string }[];
+  queue: { status: string; message_id?: string; executor_name?: string; executor_mode?: string }[];
   public_url: string;
 };
 
@@ -107,10 +107,12 @@ function AgentBubble({
   message,
   writable,
   onResume,
+  executor,
 }: {
   message: RoomMessage;
   writable: boolean;
   onResume: (message: RoomMessage) => void;
+  executor?: string;
 }) {
   const [open, setOpen] = useState(false);
   const documents = parseDocuments(message.content ?? '');
@@ -128,6 +130,7 @@ function AgentBubble({
           <span className="font-semibold text-ink">{message.model_label || message.agent || 'Agent'}</span>
           {message.is_free_model && <FreeBadge small />}
           <span>· dipicu {message.user_name}</span>
+          {executor && <span>· dijalankan {executor}</span>}
           {message.resumed_by && <span>· dilanjutkan {message.resumed_by}</span>}
           <span>· {timeOf(message.created_at)}</span>
         </div>
@@ -864,7 +867,13 @@ export function RuangPage() {
         )}
         {data.messages.map((message) =>
           message.sender_type === 'agent' ? (
-            <AgentBubble key={message.id} message={message} writable={writable} onResume={resumeRun} />
+            <AgentBubble
+              key={message.id}
+              message={message}
+              writable={writable}
+              onResume={resumeRun}
+              executor={data?.queue.find((q) => q.message_id === message.id && q.executor_mode === 'device')?.executor_name}
+            />
           ) : (
             <div key={message.id} className="flex gap-2.5">
               <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-[10px] font-semibold text-ink">
