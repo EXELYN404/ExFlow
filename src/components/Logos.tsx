@@ -11,16 +11,10 @@ export function BrandMark({ size = 30 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
       <rect x="0.5" y="0.5" width="31" height="31" rx="9" fill="#08080A" stroke="rgba(255,255,255,.22)" />
-      <path
-        d="M13.6 8.6 9.4 14l4.2 5.4M18.4 8.6 22.6 14l-4.2 5.4"
-        stroke="#FFFFFF"
-        strokeWidth="2.4"
-        fill="none"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M7.2 20.9 14.9 22.9v3.6L7.2 24.5z" fill="#FFFFFF" />
-      <path d="M24.8 20.9 17.1 22.9v3.6l7.7-2z" fill="#FFFFFF" />
+      <g transform="translate(16 16) scale(.78) translate(-16 -16)" fill="#FFFFFF">
+        <polygon points="4.6,7.2 21,7.2 26.8,13 10.4,13" />
+        <polygon points="4.6,18.2 16.8,18.2 22.6,24 10.4,24" />
+      </g>
     </svg>
   );
 }

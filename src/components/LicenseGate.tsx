@@ -93,7 +93,7 @@ export function LicenseGate({ onActive }: { onActive: () => void }) {
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-y-auto bg-canvas px-5 pb-8 pt-[max(env(safe-area-inset-top),28px)]">
+    <div className="flex h-full flex-col overflow-y-auto bg-canvas px-5 pb-8 pt-[max(env(safe-area-inset-top),28px)]">
       <div className="mx-auto w-full max-w-[430px]">
         <div className="flex items-center gap-2.5">
           <BrandMark size={36} />

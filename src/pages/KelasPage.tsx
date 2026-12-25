@@ -23,9 +23,8 @@ const CERT_H = 1130;
 const SANS = 'Inter, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
 
 // Exact geometry of BrandMark in src/components/Logos.tsx (32x32 viewBox).
-const BRAND_CHEVRONS = 'M13.6 8.6 9.4 14l4.2 5.4M18.4 8.6 22.6 14l-4.2 5.4';
-const BRAND_BOOK_LEFT = 'M7.2 20.9 14.9 22.9v3.6L7.2 24.5z';
-const BRAND_BOOK_RIGHT = 'M24.8 20.9 17.1 22.9v3.6l7.7-2z';
+const BRAND_SHEET_BACK = 'M4.6 7.2 21 7.2 26.8 13 10.4 13z';
+const BRAND_SHEET_FRONT = 'M4.6 18.2 16.8 18.2 22.6 24 10.4 24z';
 
 function tracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number, align: 'center' | 'left' = 'center') {
   const chars = Array.from(text);
@@ -61,14 +60,14 @@ function drawBrandMark(ctx: CanvasRenderingContext2D, x: number, y: number, size
   ctx.roundRect(0.5, 0.5, 31, 31, 9);
   ctx.fill();
   ctx.stroke();
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.stroke(new Path2D(BRAND_CHEVRONS));
+  ctx.save();
+  ctx.translate(16, 16);
+  ctx.scale(0.78, 0.78);
+  ctx.translate(-16, -16);
   ctx.fillStyle = '#FFFFFF';
-  ctx.fill(new Path2D(BRAND_BOOK_LEFT));
-  ctx.fill(new Path2D(BRAND_BOOK_RIGHT));
+  ctx.fill(new Path2D(BRAND_SHEET_BACK));
+  ctx.fill(new Path2D(BRAND_SHEET_FRONT));
+  ctx.restore();
   ctx.restore();
 }
 

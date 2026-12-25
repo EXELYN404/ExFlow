@@ -98,7 +98,7 @@ export function Sheet({
             <X size={15} strokeWidth={2.2} />
           </button>
         </div>
-        <div className="max-h-[72dvh] overflow-y-auto px-5 pb-5">{children}</div>
+        <div className="max-h-[72vh] overflow-y-auto px-5 pb-5">{children}</div>
         {footer && (
           <div className="border-t border-hairline bg-surface/95 px-5 py-3.5 pb-[max(env(safe-area-inset-bottom),14px)]">
             {footer}

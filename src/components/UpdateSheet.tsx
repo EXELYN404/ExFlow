@@ -94,7 +94,7 @@ export function UpdateDialog({
         onClick={stage === 'downloading' || stage === 'installing' ? undefined : onClose}
         className="absolute inset-0 animate-fade bg-black/65 backdrop-blur-[3px]"
       />
-      <div className="relative z-10 max-h-[90dvh] w-full animate-sheet overflow-y-auto rounded-t-[30px] bg-surface shadow-lift sm:max-w-[430px] sm:rounded-[28px]">
+      <div className="relative z-10 max-h-[90vh] w-full animate-sheet overflow-y-auto rounded-t-[30px] bg-surface shadow-lift sm:max-w-[430px] sm:rounded-[28px]">
         <div className="relative overflow-hidden px-5 pb-4 pt-6">
           <div
             className="pointer-events-none absolute -right-10 -top-16 h-40 w-40 rounded-full opacity-70 blur-2xl"

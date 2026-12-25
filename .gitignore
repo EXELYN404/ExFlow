@@ -37,3 +37,4 @@ src-tauri/gen/
 # temporary UI evidence, not part of the app
 public/uji-ruang/
 public/uji/
+public/_phone.html

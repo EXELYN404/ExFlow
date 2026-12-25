@@ -135,8 +135,8 @@ function Shell() {
   }
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
-      <header className="glass-bar z-40 shrink-0 pt-[env(safe-area-inset-top)]">
+    <div className="flex h-full flex-col overflow-hidden bg-canvas">
+      <header className="glass-bar z-40 shrink-0 pt-[var(--safe-top)]">
         <div className="flex h-[58px] items-center gap-3 px-4 lg:px-6">
           <BrandMark size={30} />
           <div className="min-w-0 flex-1">

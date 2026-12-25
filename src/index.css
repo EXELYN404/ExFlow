@@ -9,6 +9,12 @@
     height: 100%;
   }
 
+  :root {
+    /* Android WebView reports 0 for safe-area-inset-top even when the activity
+       is edge-to-edge, so keep a floor for the installed app. */
+    --safe-top: max(env(safe-area-inset-top), 26px);
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Pilihan logo ExFlow</title>
+<style>
+  @font-face {
+    font-family: "Inter";
+    src: url("./fonts/inter.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-display: block;
+  }
+  :root {
+    --ink: #111114;
+    --ink-2: #4a4a52;
+    --ink-3: #7c7c86;
+    --paper: #f4f4f2;
+    --paper-2: #ffffff;
+    --hair: rgba(17, 17, 20, 0.12);
+    --hair-soft: rgba(17, 17, 20, 0.07);
+    --dark: #08080a;
+    --dark-ink: #f4f4f6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Inter", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 22px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1120px; margin: 0 auto; padding: 64px 32px 96px; }
+  header.top { border-bottom: 1px solid var(--hair); padding-bottom: 32px; }
+  .eyebrow {
+    font-size: 12px; line-height: 16px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--ink-3); margin: 0 0 16px;
+  }
+  h1 { font-size: 40px; line-height: 44px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .lede { max-width: 660px; color: var(--ink-2); margin: 0; }
+  .lede b { font-weight: 600; color: var(--ink); }
+  .meta { display: flex; flex-wrap: wrap; gap: 32px; margin: 24px 0 0; padding: 0; list-style: none; }
+  .meta li { font-size: 12px; line-height: 16px; color: var(--ink-3); }
+  .meta b { display: block; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--ink); margin-top: 4px; }
+  article.opt { padding: 48px 0; border-bottom: 1px solid var(--hair); }
+  article.opt:last-of-type { border-bottom: 0; }
+  .opt-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 8px; }
+  .num {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px; line-height: 20px; color: var(--ink-3);
+    border: 1px solid var(--hair); border-radius: 6px; padding: 2px 8px;
+  }
+  .opt h2 { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+  .opt h2 span { font-weight: 400; color: var(--ink-3); font-size: 16px; letter-spacing: 0; }
+  .opt p.note { max-width: 640px; color: var(--ink-2); margin: 0 0 32px; }
+  .opt p.note b { color: var(--ink); font-weight: 500; }
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .cell { border: 1px solid var(--hair); border-radius: 14px; overflow: hidden; background: var(--paper-2); margin: 0; }
+  .cell .stage { display: grid; place-items: center; height: 148px; }
+  .cell .stage > svg { width: 76px; height: 76px; display: block; }
+  .cell figcaption {
+    border-top: 1px solid var(--hair-soft); padding: 10px 12px;
+    font-size: 11px; line-height: 15px; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--ink-3);
+  }
+  .stage.dark { background: var(--dark); color: var(--dark-ink); }
+  .stage.light { background: var(--paper-2); color: var(--ink); }
+  .stage.tile { background: var(--paper); }
+  .appicon {
+    width: 96px; height: 96px; border-radius: 22px; background: var(--dark);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.55);
+  }
+  .appicon svg { width: 62px; height: 62px; }
+  .stage.lockup { background: var(--dark); color: var(--dark-ink); }
+  .lockup-row { display: flex; align-items: center; gap: 12px; }
+  .lockup-row svg { width: 34px; height: 34px; }
+  .wordmark { font-size: 26px; line-height: 26px; font-weight: 600; letter-spacing: -0.015em; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .panel { border: 1px solid var(--hair); border-radius: 14px; background: var(--paper-2); padding: 20px; }
+  .panel h3 {
+    margin: 0 0 16px; font-size: 11px; line-height: 15px; font-weight: 500;
+    letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3);
+  }
+  .sizes { display: flex; align-items: flex-end; gap: 20px; }
+  .sizes figure { margin: 0; text-align: center; }
+  .sizes svg { display: block; margin: 0 auto 8px; color: var(--ink); }
+  .sizes span { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--ink-3); }
+  .sizes.invert { background: var(--dark); border-radius: 10px; padding: 16px; margin-top: 12px; }
+  .sizes.invert svg { color: var(--dark-ink); }
+  .tabmock { display: flex; align-items: center; gap: 8px; border: 1px solid var(--hair); border-radius: 8px 8px 0 0; padding: 8px 10px; background: #ececea; }
+  .tabmock svg { width: 16px; height: 16px; color: var(--ink); flex: none; }
+  .tabmock span { font-size: 12px; color: var(--ink-2); }
+  .paper { border: 1px solid var(--hair); border-radius: 10px; background: #fbfbf9; padding: 16px 18px; }
+  .paper .rule { height: 1px; background: var(--hair); margin: 10px 0; }
+  .paper .cert { display: flex; align-items: center; gap: 10px; }
+  .paper .cert svg { width: 24px; height: 24px; color: var(--ink); }
+  .paper .cert b { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+  .paper small { font-size: 11px; color: var(--ink-3); letter-spacing: 0.04em; }
+  footer.end { padding-top: 40px; color: var(--ink-2); }
+  footer.end b { color: var(--ink); }
+  .hint { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--hair); border-radius: 8px; padding: 10px 14px; margin-top: 20px; font-size: 14px; }
+  .hint i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); display: block; }
+  @media (max-width: 900px) {
+    .board { grid-template-columns: repeat(2, 1fr); }
+    .row2 { grid-template-columns: 1fr; }
+    h1 { font-size: 30px; line-height: 36px; }
+    .page { padding: 40px 20px 72px; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><g id="m1"><polygon points="2.97,6.23 13.38,18.62 25.77,29.03 29.03,25.77 18.62,13.38 6.23,2.97"/><polygon points="25.77,2.97 13.38,13.38 2.97,25.77 6.23,29.03 18.62,18.62 29.03,6.23"/></g><g id="m2"><g transform="translate(3.4 0) skewX(-9)"><polygon points="6.20,6.40 10.60,6.40 10.60,25.60 6.20,25.60"/><polygon points="10.60,6.40 24.60,6.40 24.60,10.60 10.60,10.60"/><polygon points="10.60,14.00 19.00,14.00 22.20,16.00 19.00,18.00 10.60,18.00"/><polygon points="10.60,21.40 23.20,21.40 23.20,25.60 10.60,25.60"/></g></g><g id="m3"><polygon points="15.20,3.20 15.20,28.80 2.40,16.00"/><polygon points="16.80,5.80 29.60,18.60 16.80,31.40"/></g><g id="m4"><polygon points="4.60,7.20 21.00,7.20 26.80,13.00 10.40,13.00"/><polygon points="4.60,18.20 16.80,18.20 22.60,24.00 10.40,24.00"/></g><g id="m5"><polygon points="4.40,12.60 10.20,12.60 13.40,16.00 10.20,19.40 4.40,19.40"/><path d="M19.6 6.4 L28.0 16 L19.6 25.6" fill="none" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="miter"/></g></defs></svg>
+
+<div class="page">
+
+  <header class="top">
+    <p class="eyebrow">ExFlow · identitas</p>
+    <h1>Lima arah logo baru</h1>
+    <p class="lede">Semua tanda dibangun di grid 32, satu warna, tanpa gradien, supaya tetap tajam di ikon 16px, di sertifikat satu warna, dan di layar besar. Pilih satu nomor, saya lanjutkan ke ikon aplikasi, sertifikat, dan seluruh permukaan merek.</p>
+    <ul class="meta">
+      <li>Grid<b>32 × 32</b></li>
+      <li>Warna<b>Satu warna, knockout</b></li>
+      <li>Huruf<b>Inter, 600</b></li>
+      <li>Bentuk<b>Sudut 45°, tanpa gradien</b></li>
+    </ul>
+  </header>
+
+  <article class="opt">
+    <div class="opt-head"><span class="num">01</span><h2>Arus <span>— dua aliran yang menebal di persilangan</span></h2></div>
+    <p class="note">Dua pita menyeberang dan menebal tepat di titik temu, seperti dua aliran yang bertemu lalu lanjut. Bentuknya terbaca sebagai <b>X</b>, huruf kedua dari ExFlow, tetapi tebalnya yang berubah membuatnya bukan X biasa. Paling kuat di ukuran kecil karena tidak ada bagian tipis.</p>
+    <div class="board">
+      <figure class="cell"><div class="stage dark"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg></div><figcaption>Gelap</figcaption></figure>
+      <figure class="cell"><div class="stage light"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg></div><figcaption>Terang</figcaption></figure>
+      <figure class="cell"><div class="stage tile"><div class="appicon"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg></div></div><figcaption>Ikon aplikasi</figcaption></figure>
+      <figure class="cell"><div class="stage lockup"><div class="lockup-row"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span class="wordmark">ExFlow</span></div></div><figcaption>Kunci mendatar</figcaption></figure>
+    </div>
+    <div class="row2">
+      <div class="panel">
+        <h3>Ukuran</h3>
+        <div class="sizes"><figure><svg width="48" height="48" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>48</span></figure><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>16</span></figure></div>
+        <div class="sizes invert"><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>16</span></figure></div>
+      </div>
+      <div class="panel">
+        <h3>Tab browser</h3>
+        <div class="tabmock"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><span>ExFlow — ruang kerja</span></div>
+      </div>
+      <div class="panel">
+        <h3>Sertifikat, satu warna</h3>
+        <div class="paper">
+          <div class="cert"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m1"/></svg><b>ExFlow</b></div>
+          <div class="rule"></div>
+          <small>Sertifikat aplikasi · Exelyn Research</small>
+        </div>
+      </div>
+    </div>
+  </article>
+  <article class="opt">
+    <div class="opt-head"><span class="num">02</span><h2>E-Shear <span>— monogram yang bergerak</span></h2></div>
+    <p class="note">Huruf <b>E</b> yang dimiringkan 9°, dengan lengan tengah berujung runcing seperti panah. Tenang dan editorial, seperti tanda pada alat presisi. Huruf selalu terbaca di ukuran kecil, dan kemiringannya yang membawa arti aliran tanpa perlu ornamen.</p>
+    <div class="board">
+      <figure class="cell"><div class="stage dark"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg></div><figcaption>Gelap</figcaption></figure>
+      <figure class="cell"><div class="stage light"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg></div><figcaption>Terang</figcaption></figure>
+      <figure class="cell"><div class="stage tile"><div class="appicon"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg></div></div><figcaption>Ikon aplikasi</figcaption></figure>
+      <figure class="cell"><div class="stage lockup"><div class="lockup-row"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span class="wordmark">ExFlow</span></div></div><figcaption>Kunci mendatar</figcaption></figure>
+    </div>
+    <div class="row2">
+      <div class="panel">
+        <h3>Ukuran</h3>
+        <div class="sizes"><figure><svg width="48" height="48" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>48</span></figure><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>16</span></figure></div>
+        <div class="sizes invert"><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>16</span></figure></div>
+      </div>
+      <div class="panel">
+        <h3>Tab browser</h3>
+        <div class="tabmock"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><span>ExFlow — ruang kerja</span></div>
+      </div>
+      <div class="panel">
+        <h3>Sertifikat, satu warna</h3>
+        <div class="paper">
+          <div class="cert"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m2"/></svg><b>ExFlow</b></div>
+          <div class="rule"></div>
+          <small>Sertifikat aplikasi · Exelyn Research</small>
+        </div>
+      </div>
+    </div>
+  </article>
+  <article class="opt">
+    <div class="opt-head"><span class="num">03</span><h2>Belah <span>— satu belah dua yang bergeser</span></h2></div>
+    <p class="note">Satu belah ketupat dipotong tegak menjadi dua bagian, bagian kanan turun sedikit. Dua pihak di satu ruang kerja: kamu dan agen, sama besar, tidak simetris. Bentuk geometris yang belum dipakai produk lain, dan tetap terbaca di 16px.</p>
+    <div class="board">
+      <figure class="cell"><div class="stage dark"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg></div><figcaption>Gelap</figcaption></figure>
+      <figure class="cell"><div class="stage light"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg></div><figcaption>Terang</figcaption></figure>
+      <figure class="cell"><div class="stage tile"><div class="appicon"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg></div></div><figcaption>Ikon aplikasi</figcaption></figure>
+      <figure class="cell"><div class="stage lockup"><div class="lockup-row"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span class="wordmark">ExFlow</span></div></div><figcaption>Kunci mendatar</figcaption></figure>
+    </div>
+    <div class="row2">
+      <div class="panel">
+        <h3>Ukuran</h3>
+        <div class="sizes"><figure><svg width="48" height="48" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>48</span></figure><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>16</span></figure></div>
+        <div class="sizes invert"><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>16</span></figure></div>
+      </div>
+      <div class="panel">
+        <h3>Tab browser</h3>
+        <div class="tabmock"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><span>ExFlow — ruang kerja</span></div>
+      </div>
+      <div class="panel">
+        <h3>Sertifikat, satu warna</h3>
+        <div class="paper">
+          <div class="cert"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m3"/></svg><b>ExFlow</b></div>
+          <div class="rule"></div>
+          <small>Sertifikat aplikasi · Exelyn Research</small>
+        </div>
+      </div>
+    </div>
+  </article>
+  <article class="opt">
+    <div class="opt-head"><span class="num">04</span><h2>Lapis <span>— dua lembar yang bergeser</span></h2></div>
+    <p class="note">Dua lembar miring, yang depan lebih pendek dan bergerak ke depan. Ruang kerja berisi tumpukan berkas, dan satu berkas selalu sedang bergerak. Paling <b>objek</b> di antara kelimanya, jadi mudah dipakai sebagai tanda sekunder di samping wordmark.</p>
+    <div class="board">
+      <figure class="cell"><div class="stage dark"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg></div><figcaption>Gelap</figcaption></figure>
+      <figure class="cell"><div class="stage light"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg></div><figcaption>Terang</figcaption></figure>
+      <figure class="cell"><div class="stage tile"><div class="appicon"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg></div></div><figcaption>Ikon aplikasi</figcaption></figure>
+      <figure class="cell"><div class="stage lockup"><div class="lockup-row"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span class="wordmark">ExFlow</span></div></div><figcaption>Kunci mendatar</figcaption></figure>
+    </div>
+    <div class="row2">
+      <div class="panel">
+        <h3>Ukuran</h3>
+        <div class="sizes"><figure><svg width="48" height="48" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>48</span></figure><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>16</span></figure></div>
+        <div class="sizes invert"><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>16</span></figure></div>
+      </div>
+      <div class="panel">
+        <h3>Tab browser</h3>
+        <div class="tabmock"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><span>ExFlow — ruang kerja</span></div>
+      </div>
+      <div class="panel">
+        <h3>Sertifikat, satu warna</h3>
+        <div class="paper">
+          <div class="cert"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m4"/></svg><b>ExFlow</b></div>
+          <div class="rule"></div>
+          <small>Sertifikat aplikasi · Exelyn Research</small>
+        </div>
+      </div>
+    </div>
+  </article>
+  <article class="opt">
+    <div class="opt-head"><span class="num">05</span><h2>Sambung <span>— kerja diserahkan</span></h2></div>
+    <p class="note">Batang lurus berujung runcing, lalu satu kepala terbuka menerimanya. Ini momen serah terima: <b>brief dari kamu, pekerjaan dari agen</b>. Paling langsung terbaca sebagai arah dan paling mudah dikenali dari jauh, dengan risiko paling kecil terbaca sebagai huruf.</p>
+    <div class="board">
+      <figure class="cell"><div class="stage dark"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg></div><figcaption>Gelap</figcaption></figure>
+      <figure class="cell"><div class="stage light"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg></div><figcaption>Terang</figcaption></figure>
+      <figure class="cell"><div class="stage tile"><div class="appicon"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg></div></div><figcaption>Ikon aplikasi</figcaption></figure>
+      <figure class="cell"><div class="stage lockup"><div class="lockup-row"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span class="wordmark">ExFlow</span></div></div><figcaption>Kunci mendatar</figcaption></figure>
+    </div>
+    <div class="row2">
+      <div class="panel">
+        <h3>Ukuran</h3>
+        <div class="sizes"><figure><svg width="48" height="48" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>48</span></figure><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>16</span></figure></div>
+        <div class="sizes invert"><figure><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>32</span></figure><figure><svg width="24" height="24" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>24</span></figure><figure><svg width="16" height="16" viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>16</span></figure></div>
+      </div>
+      <div class="panel">
+        <h3>Tab browser</h3>
+        <div class="tabmock"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><span>ExFlow — ruang kerja</span></div>
+      </div>
+      <div class="panel">
+        <h3>Sertifikat, satu warna</h3>
+        <div class="paper">
+          <div class="cert"><svg viewBox="0 0 32 32" fill="currentColor" stroke="currentColor"><use href="#m5"/></svg><b>ExFlow</b></div>
+          <div class="rule"></div>
+          <small>Sertifikat aplikasi · Exelyn Research</small>
+        </div>
+      </div>
+    </div>
+  </article>
+  <footer class="end">
+    <p>Kelima tanda memakai grid, sudut, dan ketebalan yang sama, jadi bisa ditukar tanpa mengubah tata letak mana pun. Wordmark tetap <b>Inter 600</b> dengan tracking rapat, sama seperti teks antarmuka aplikasi.</p>
+    <p class="hint"><i></i>Balas dengan nomor pilihan Anda, atau sebut bagian yang mau diubah.</p>
+  </footer>
+
+</div>
+</body>
+</html>
