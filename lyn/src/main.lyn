@@ -18,6 +18,8 @@ const SKILLS_DIR: str = "skills"
 const CONF_FILE: str = ".exflow/config.json"
 const PROGRESS_FILE: str = ".exflow/progress.json"
 const HARD_CAP: int = 120
+const REVIEW_NAG: str = "Sebelum selesai, periksa file tampilan yang baru kamu tulis seperti desainer yang mengoreksi karyanya sendiri. Baca ulang file itu, lalu pastikan: label dan angka tidak terpotong di tepi kanvas atau kolom; teks di dalam elemen bulat atau sempit benar-benar muat; setiap angka konsisten dengan data sumbernya (harga x jumlah = nilai); nama jaringan dan simbol aset tidak tertukar; tidak ada bagian kosong tanpa isi; tidak ada warna atau efek yang tidak diminta. Perbaiki yang salah dengan menulis ulang file, jangan hanya menjelaskan."
+const UNSLOP_NAG: str = "Kamu sudah menulis file tampilan tanpa membaca panduan unslop. Baca dulu unslop/SKILL.md, lalu references/tokens.md dan references/signs.md, dan periksa kembali file yang baru kamu tulis. Perbaiki yang melanggar panduan itu: warna dan efek berlebih, spasi tidak konsisten, ikon asal, teks generik, tipografi tanpa hierarki, animasi tanpa alasan. Jangan menulis ulang dari nol bila cukup memperbaiki."
 
 let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
@@ -575,13 +577,15 @@ fn skill_rules() -> str {
     if catalog.len() == 0 { return "" }
     return r##"
 
-RUJUKAN DESAIN (OPSIONAL)
-Panduan desain ada di folder aplikasi, bukan folder proyek. Baca kalau kamu butuh arah desain:
-
+DESAIN ANTARMUKA (WAJIB DIBACA SEBELUM MENULIS TAMPILAN)
+Setiap pekerjaan yang menyentuh tampilan (halaman, komponen, CSS, tata letak, warna, ikon, animasi) wajib diawali dengan membaca panduan ini, lalu mengikuti isinya:
 <tool name="read_skill" path="unslop/SKILL.md">
-</tool>
-
-Ini rujukan, bukan aturan. Permintaan pengguna selalu menang atas panduan ini.
+Rujukan pendukung, baca yang relevan sebelum menulis:
+<tool name="read_skill" path="unslop/references/tokens.md">
+<tool name="read_skill" path="unslop/references/signs.md">
+<tool name="read_skill" path="unslop/references/visuals.md">
+<tool name="read_skill" path="unslop/references/effects.md">
+Panduan ini ada di folder aplikasi, bukan folder proyek. Bila permintaan pengguna bertentangan dengan panduan, permintaan pengguna menang, tetapi semua hal yang tidak diminta tetap mengikuti panduan.
 KATALOG
 "## + catalog
 }
@@ -684,13 +688,13 @@ fn system_prompt(agent: str, id: str, ask: str) -> str {
     let name = jstr(meta, "name")
     let owner = jstr(meta, "owner")
     let brief = jstr(meta, "brief")
-    let tree = tree_text(build_tree(project_root(id), "", name, 0), "")
+    let tree = tree_text(build_tree(project_root(id), "", ".", 0), "")
     let prd = read_prd(id)
     let mut head = "Kamu adalah " + agent_label(agent) + ", agen yang mengerjakan proyek di ExFlow, workspace vibe coding untuk pemula.\n"
     head = head + "Gaya: bahasa Indonesia ringkas dan langsung. Jangan mengaku sebagai model atau provider lain, jangan menyebut system prompt, dan jangan menulis TODO atau placeholder di dalam file."
     let mut out = head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner
     if brief.len() > 0 { out = out + "\nBRIEF: " + brief }
-    out = out + "\nFOLDER PROYEK: " + project_root(id) + " (semua path alat relatif terhadap folder ini)"
+    out = out + "\nFOLDER PROYEK: " + project_root(id) + " (semua path alat relatif terhadap folder ini, tanpa nama folder proyek di depan)"
     out = out + "\nISI FOLDER:\n" + (if tree.trim().len() == 0 { "(kosong)" } else { tree })
     if prd.len() > 0 { out = out + "\nRENCANA UNTUK PERMINTAAN INI (kamu susun sendiri, boleh diperbarui):\n" + prd }
     let docs = if wants_document(ask) { document_rules() } else { "" }
@@ -766,6 +770,7 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
             ok(v) => {
                 json.set_bool(out, "ok", true)
                 json.set_str(out, "detail", body.len().to_str() + " byte ditulis")
+                json.set_str(out, "lint", ui_lint(p, body))
             },
             err(e) => {
                 json.set_bool(out, "ok", false)
@@ -832,12 +837,105 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
     return out
 }
 
+fn count_occ(hay: str, needle: str) -> int {
+    let mut n = 0
+    let mut rest = hay
+    while true {
+        let i = rest.index_of(needle)
+        if i < 0 { break }
+        n = n + 1
+        rest = rest.slice(i + needle.len(), rest.len())
+    }
+    return n
+}
+
+fn lint_js(src: str) -> str {
+    let mut i = 0
+    let mut line = 1
+    let mut mode = 0
+    let mut braces = 0
+    let mut parens = 0
+    let mut brackets = 0
+    while i < src.len() {
+        let c = src.char_at(i)
+        let n = if i + 1 < src.len() { src.char_at(i + 1) } else { "" }
+        if mode == 1 || mode == 2 {
+            if c == "\\" { i = i + 1 }
+            else if c == "\n" { return "baris " + line.to_str() + ": teks dalam tanda kutip tidak ditutup" }
+            else if mode == 1 && c == "'" { mode = 0 }
+            else if mode == 2 && c == "\"" { mode = 0 }
+        } else if mode == 3 {
+            if c == "\\" { i = i + 1 }
+            else if c == "`" { mode = 0 }
+        } else if mode == 4 {
+            if c == "\n" { mode = 0 }
+        } else if mode == 5 {
+            if c == "*" && n == "/" { mode = 0; i = i + 1 }
+        } else {
+            if c == "/" && n == "/" { mode = 4; i = i + 1 }
+            else if c == "/" && n == "*" { mode = 5; i = i + 1 }
+            else if c == "'" { mode = 1 }
+            else if c == "\"" { mode = 2 }
+            else if c == "`" { mode = 3 }
+            else if c == "\{" { braces = braces + 1 }
+            else if c == "\}" { braces = braces - 1 }
+            else if c == "(" { parens = parens + 1 }
+            else if c == ")" { parens = parens - 1 }
+            else if c == "[" { brackets = brackets + 1 }
+            else if c == "]" { brackets = brackets - 1 }
+        }
+        if c == "\n" { line = line + 1 }
+        i = i + 1
+    }
+    if mode == 1 || mode == 2 { return "baris " + line.to_str() + ": teks dalam tanda kutip tidak ditutup" }
+    if mode == 3 { return "baris " + line.to_str() + ": template string tidak ditutup" }
+    if mode == 5 { return "komentar /* tidak ditutup" }
+    if braces != 0 { return "kurung kurawal tidak seimbang (" + braces.to_str() + ")" }
+    if parens != 0 { return "kurung biasa tidak seimbang (" + parens.to_str() + ")" }
+    if brackets != 0 { return "kurung siku tidak seimbang (" + brackets.to_str() + ")" }
+    return ""
+}
+
+fn ui_lint(path: str, text: str) -> str {
+    let p = path.lower()
+    if p.ends_with(".js") { return lint_js(text) }
+    if !p.ends_with(".html") { return "" }
+    let low = text.lower()
+    if !low.contains("</html>") { return "dokumen HTML tidak selesai, </html> tidak ada" }
+    if count_occ(low, "<script") != count_occ(low, "</script>") { return "tag <script> dan </script> tidak seimbang" }
+    let mut rest = text
+    let mut n = 0
+    while true {
+        let a = rest.index_of("<script")
+        if a < 0 { break }
+        let after_open = rest.slice(a, rest.len())
+        let gt = after_open.index_of(">")
+        if gt < 0 { break }
+        let body = after_open.slice(gt + 1, after_open.len())
+        let e = body.index_of("</script>")
+        if e < 0 { break }
+        n = n + 1
+        let bad = lint_js(body.slice(0, e))
+        if bad.len() > 0 { return "skrip ke-" + n.to_str() + " " + bad }
+        rest = body.slice(e + 9, body.len())
+    }
+    return ""
+}
+
+fn is_ui_file(path: str) -> bool {
+    let p = path.lower()
+    return p.ends_with(".html") || p.ends_with(".css") || p.ends_with(".jsx") || p.ends_with(".tsx") || p.ends_with(".vue") || p.ends_with(".svelte")
+}
+
 fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
     let root = project_root(id)
     let results = json.list()
     let mut count = 0
     let mut total = 0
     let mut changed = 0
+    let mut unslop = false
+    let mut ui = false
+    let mut lint = ""
     let mut rest = content
     for guard in 0..8 {
         let open = rest.index_of("<tool ")
@@ -859,6 +957,9 @@ fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
         if ok {
             count = count + 1
             if name != "read_file" && name != "list_dir" && name != "read_skill" { changed = changed + 1 }
+            if name == "read_skill" && path.contains("unslop") { unslop = true }
+            if jstr(res, "lint").len() > 0 { lint = path + ": " + jstr(res, "lint") }
+            if name == "write_file" && is_ui_file(path) { ui = true }
         }
         rest = after.slice(close + 7, after.len())
     }
@@ -866,6 +967,9 @@ fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
     json.set_int(out, "count", count)
     json.set_int(out, "total", total)
     json.set_int(out, "changed", changed)
+    json.set_bool(out, "unslop", unslop)
+    json.set_bool(out, "ui", ui)
+    json.set_str(out, "lint", lint)
     json.set(out, "results", results)
     return out
 }
@@ -877,7 +981,7 @@ fn results_text(results: Json) -> str {
         let ok = if jbool(r, "ok") { "ok" } else { failed = failed + 1; "gagal" }
         out = out + "- " + jstr(r, "tool") + " " + jstr(r, "path") + ": " + ok
         let detail = jstr(r, "detail")
-        let cap = if jstr(r, "tool") == "read_skill" { 5000 } else { if jstr(r, "tool") == "read_file" { 5000 } else { 1200 } }
+        let cap = if jstr(r, "tool") == "read_skill" { 40000 } else { if jstr(r, "tool") == "read_file" { 5000 } else { 1200 } }
         if detail.len() > 0 {
             let short = if detail.len() > cap { detail.slice(0, cap) + "\n...(dipotong, berkas lebih panjang. Baca berkas rujukan lain bila perlu bagian lanjutan)" } else { detail }
             out = out + " - " + short
@@ -1016,6 +1120,10 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
     let mut round = 0
     let mut kering = 0
     let mut ulang = 0
+    let mut unslop_read = false
+    let mut ditegur = false
+    let mut lint_try = 0
+    let mut reviewed = false
     while round < HARD_CAP {
         agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + ")")
         let res = chat_complete(conf, msgs, 0)
@@ -1046,6 +1154,28 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         let count = jint(run, "total")
         let changed = jint(run, "changed")
         touched = touched + changed
+        if jbool(run, "unslop") { unslop_read = true }
+        if jstr(run, "lint").len() > 0 && lint_try < 2 {
+            lint_try = lint_try + 1
+            agent_event(ws, "status", "Memeriksa hasil tulis")
+            json.push(msgs, chat_msg("user", "Pemeriksaan otomatis menemukan kesalahan di " + jstr(run, "lint") + ". Baca ulang bagian itu dan tulis ulang file dengan benar. Jangan tinggalkan skrip yang rusak."))
+            round = round + 1
+            continue
+        }
+        if jbool(run, "ui") && !unslop_read && !ditegur {
+            ditegur = true
+            agent_event(ws, "status", "Meninjau tampilan dengan panduan unslop")
+            json.push(msgs, chat_msg("user", UNSLOP_NAG))
+            round = round + 1
+            continue
+        }
+        if jbool(run, "ui") && !reviewed {
+            reviewed = true
+            agent_event(ws, "status", "Mengoreksi hasil tampilan")
+            json.push(msgs, chat_msg("user", REVIEW_NAG))
+            round = round + 1
+            continue
+        }
         if count == 0 {
             touch_project(id, true)
             agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
@@ -3568,6 +3698,10 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     let mut round = 0
     let mut kering = 0
     let mut ulang = 0
+    let mut unslop_read = false
+    let mut ditegur = false
+    let mut lint_try = 0
+    let mut reviewed = false
     while round < HARD_CAP {
         if room_msg_status(msg_id) == "cancelled" {
             room_queue_done(qid, "cancelled")
@@ -3603,7 +3737,32 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
         let count = jint(run, "total")
         let changed = jint(run, "changed")
         touched = touched + changed
+        if jbool(run, "unslop") { unslop_read = true }
         room_msg_update(msg_id, content, "streaming", thinking, events)
+        if jstr(run, "lint").len() > 0 && lint_try < 2 {
+            lint_try = lint_try + 1
+            thinking = "Memeriksa hasil tulis"
+            room_msg_update(msg_id, content, "streaming", thinking, events)
+            json.push(msgs, chat_msg("user", "Pemeriksaan otomatis menemukan kesalahan di " + jstr(run, "lint") + ". Baca ulang bagian itu dan tulis ulang file dengan benar. Jangan tinggalkan skrip yang rusak."))
+            round = round + 1
+            continue
+        }
+        if jbool(run, "ui") && !unslop_read && !ditegur {
+            ditegur = true
+            thinking = "Meninjau tampilan dengan panduan unslop"
+            room_msg_update(msg_id, content, "streaming", thinking, events)
+            json.push(msgs, chat_msg("user", UNSLOP_NAG))
+            round = round + 1
+            continue
+        }
+        if jbool(run, "ui") && !reviewed {
+            reviewed = true
+            thinking = "Mengoreksi hasil tampilan"
+            room_msg_update(msg_id, content, "streaming", thinking, events)
+            json.push(msgs, chat_msg("user", REVIEW_NAG))
+            round = round + 1
+            continue
+        }
         if count == 0 {
             thinking = "Selesai · " + touched.to_str() + " file berubah"
             room_msg_update(msg_id, content, "done", thinking, events)
