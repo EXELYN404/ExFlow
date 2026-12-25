@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Users,
   X,
+  Clock,
 } from 'lucide-react';
 import { api, isTauri, lanAddress } from '../lib/api';
 import { collectProjectFiles, publishSite } from '../lib/cloud';
@@ -55,7 +56,8 @@ type RoomMessage = {
   thinking_log?: string;
   live?: string;
   tool_calls?: ToolCall[];
-  status: 'queued' | 'streaming' | 'done' | 'error' | 'cancelled';
+  status: 'queued' | 'streaming' | 'done' | 'error' | 'cancelled' | 'interrupted';
+  resumed_by?: string;
   created_at: number;
 };
 
@@ -101,7 +103,15 @@ const newUserId = () =>
 const timeOf = (ms: number) =>
   new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 
-function AgentBubble({ message }: { message: RoomMessage }) {
+function AgentBubble({
+  message,
+  writable,
+  onResume,
+}: {
+  message: RoomMessage;
+  writable: boolean;
+  onResume: (message: RoomMessage) => void;
+}) {
   const [open, setOpen] = useState(false);
   const documents = parseDocuments(message.content ?? '');
   const tools = (message.tool_calls ?? []).filter((tool) => Boolean(tool.name));
@@ -118,6 +128,7 @@ function AgentBubble({ message }: { message: RoomMessage }) {
           <span className="font-semibold text-ink">{message.model_label || message.agent || 'Agent'}</span>
           {message.is_free_model && <FreeBadge small />}
           <span>· dipicu {message.user_name}</span>
+          {message.resumed_by && <span>· dilanjutkan {message.resumed_by}</span>}
           <span>· {timeOf(message.created_at)}</span>
         </div>
 
@@ -133,7 +144,13 @@ function AgentBubble({ message }: { message: RoomMessage }) {
               <RichText text={documents.text} />
               {!documents.text && !documents.specs.length && (
                 <p className="text-[12px] text-muted">
-                  {message.status === 'error' ? 'Berhenti sebelum menulis balasan.' : 'Menulis file lewat alat agen.'}
+                  {message.status === 'error'
+                    ? 'Berhenti sebelum menulis balasan.'
+                    : message.status === 'interrupted'
+                      ? 'Berhenti sebelum menulis hasil.'
+                      : message.status === 'cancelled'
+                        ? 'Dihentikan sebelum menulis hasil.'
+                        : 'Menulis file lewat alat agen.'}
                 </p>
               )}
               {documents.specs.map((spec, index) => (
@@ -142,7 +159,13 @@ function AgentBubble({ message }: { message: RoomMessage }) {
             </div>
           ) : (
             <p className="text-[12px] text-muted">
-              {message.status === 'queued' ? 'Menunggu antrean…' : 'Menulis…'}
+              {message.status === 'queued'
+                ? 'Menunggu giliran…'
+                : message.status === 'interrupted'
+                  ? 'Belum ada hasil.'
+                  : message.status === 'cancelled'
+                    ? 'Dihentikan sebelum menulis hasil.'
+                    : 'Menulis…'}
             </p>
           )}
 
@@ -180,6 +203,26 @@ function AgentBubble({ message }: { message: RoomMessage }) {
                 <p className="mt-1 whitespace-pre-wrap rounded-[10px] bg-elevated px-2.5 py-2 text-[10.5px] leading-relaxed text-muted">
                   {message.thinking_log}
                 </p>
+              )}
+            </div>
+          )}
+
+          {message.status === 'interrupted' && (
+            <div className="mt-2 flex items-center gap-2 border-t border-hairline pt-2">
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-warn/10 px-2 py-0.5 text-[9.5px] font-medium text-warn">
+                <Clock size={10} /> Terputus
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[10px] text-muted">
+                {message.thinking_log || 'Pemanggil berhenti di tengah jalan.'}
+              </span>
+              {writable && (
+                <button
+                  type="button"
+                  onClick={() => onResume(message)}
+                  className="shrink-0 rounded-full bg-ink px-2.5 py-1 text-[10px] font-semibold text-canvas transition active:scale-95"
+                >
+                  Lanjutkan
+                </button>
               )}
             </div>
           )}
@@ -457,6 +500,16 @@ export function RuangPage() {
       setError(cause instanceof Error ? cause.message : 'Pesan gagal dikirim');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resumeRun = async (message: RoomMessage) => {
+    if (!identity || !data) return;
+    try {
+      await api.post(`/rooms/${data.room.id}/resume`, { user_id: identity.id, message_id: message.id });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Gagal melanjutkan pekerjaan');
     }
   };
 
@@ -811,7 +864,7 @@ export function RuangPage() {
         )}
         {data.messages.map((message) =>
           message.sender_type === 'agent' ? (
-            <AgentBubble key={message.id} message={message} />
+            <AgentBubble key={message.id} message={message} writable={writable} onResume={resumeRun} />
           ) : (
             <div key={message.id} className="flex gap-2.5">
               <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-elevated text-[10px] font-semibold text-ink">
@@ -836,7 +889,7 @@ export function RuangPage() {
           <>
             {running && (
               <div className="mb-1.5 flex items-center gap-1.5 rounded-[10px] bg-elevated px-2.5 py-1.5">
-                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warning" />
+                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warn" />
                 <span className="min-w-0 flex-1 truncate text-[10px] text-muted">
                   <span className="font-semibold text-ink">{running.model_label || running.agent || 'Agen'}</span>{' '}
                   sedang bekerja{running.user_name ? ` · dipanggil ${running.user_name}` : ''}

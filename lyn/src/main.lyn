@@ -23,6 +23,8 @@ const UNSLOP_NAG: str = "Kamu sudah menulis file tampilan tanpa membaca panduan 
 
 let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
+// Holds the tail of a split SSE line between stream chunks.
+let mut sse_tail: str = ""
 let ws_ready: bool = fs.mkdir(WORKSPACE).unwrap_or(false)
 let conf_ready: bool = fs.mkdir(CONF_DIR).unwrap_or(false)
 let live_ready: bool = fs.mkdir(CONF_DIR + "/live").unwrap_or(false)
@@ -1380,13 +1382,18 @@ fn call_chat_url(url: str, key: str, model: str, msgs: Json, max_tokens: int) ->
             let status = r.status()
             json.set_int(out, "status", status)
             if status == 200 {
-                let parsed = json.parse_or(r.text(), json.object())
-                let content = json.get(parsed, "choices.0.message.content").unwrap_or("").trim()
+                let raw = r.text()
+                let parsed = json.parse_or(raw, json.object())
+                let mut content = json.get(parsed, "choices.0.message.content").unwrap_or("").trim()
+                // Reasoning models sometimes answer only in the reasoning field.
+                if content.len() == 0 { content = json.get(parsed, "choices.0.message.reasoning_content").unwrap_or("").trim() }
+                if content.len() == 0 { content = json.get(parsed, "choices.0.message.reasoning").unwrap_or("").trim() }
                 if content.len() > 0 {
                     json.set_bool(out, "ok", true)
                     json.set_str(out, "content", content)
                 } else {
-                    json.set_str(out, "error", "Model mengembalikan jawaban kosong")
+                    let snippet = if raw.len() > 300 { raw.slice(0, 300) } else { raw }
+                    json.set_str(out, "error", "Model mengembalikan jawaban kosong · " + snippet)
                 }
             } else {
                 let text = r.text()
@@ -1416,17 +1423,26 @@ fn free_fallbacks() -> List<str> {
     return out
 }
 
+// Chunks arrive split anywhere, so a half line waits for its other half.
 fn sse_deltas(raw: str) -> str {
+    sse_tail = sse_tail + raw
     let mut content = ""
-    for line in raw.split("\n") {
-        let l = line.trim()
-        if !l.starts_with("data:") { continue }
-        let data = l.slice(5, l.len()).trim()
-        if data.len() == 0 || data == "[DONE]" { continue }
-        let p = json.parse_or(data, json.object())
-        let d = json.get(p, "choices.0.delta.content").unwrap_or("")
-        if d.len() > 0 { content = content + d }
+    let mut cut = sse_tail.index_of("\n")
+    while cut >= 0 {
+        let line = sse_tail.slice(0, cut).trim()
+        sse_tail = sse_tail.slice(cut + 1, sse_tail.len())
+        cut = sse_tail.index_of("\n")
+        if line.starts_with("data:") {
+            let data = line.slice(5, line.len()).trim()
+            if data.len() > 0 && data != "[DONE]" {
+                let p = json.parse_or(data, json.object())
+                let mut d = json.get(p, "choices.0.delta.content").unwrap_or("")
+                if d.len() == 0 { d = json.get(p, "choices.0.delta.reasoning_content").unwrap_or("") }
+                if d.len() > 0 { content = content + d }
+            }
+        }
     }
+    if sse_tail.len() > 65536 { sse_tail = "" }
     return content
 }
 
@@ -1444,6 +1460,7 @@ fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: 
         json.set(body, "chat_template_kwargs", opts)
     }
     let headers = auth_headers(key)
+    sse_tail = ""
     let posted = http.stream_post(url, json.encode(body), headers, |chunk: str| {
         let piece = sse_deltas(chunk)
         if piece.len() > 0 && live.len() > 0 { fs.append_text(live, piece) }
@@ -1491,6 +1508,18 @@ fn chat_complete_stream(c: Json, msgs: Json, max_tokens: int, live: str) -> Json
             let res = call_chat_stream_url(url, "", model, msgs, max_tokens, live)
             if jbool(res, "ok") {
                 json.set_str(res, "provider", "free fallback")
+                return res
+            }
+            last = res
+        }
+    }
+    // Streaming can come back with nothing even on a healthy provider. Ask
+    // once more without streaming before failing the whole run.
+    if jstr(last, "error").contains("jawaban kosong") {
+        for m in models {
+            let res = call_chat_url(base + "/chat/completions", key, m, msgs, max_tokens)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", conf_provider(c))
                 return res
             }
             last = res
@@ -3665,7 +3694,7 @@ fn h_room_cancel(req: Request) -> Response {
             if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa menghentikan agen") }
             let mut stopped = 0
             for row in db.all(d, "room_messages") {
-                if jstr(row, "room_id") == rid && (jstr(row, "status") == "streaming" || jstr(row, "status") == "queued") {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "streaming" || jstr(row, "status") == "queued" || jstr(row, "status") == "interrupted") {
                     json.set_str(row, "status", "cancelled")
                     json.set_str(row, "thinking_log", "Dihentikan oleh " + jstr(me, "name"))
                     db.update(d, "room_messages", jstr(row, "id"), row)
@@ -3834,7 +3863,7 @@ fn room_memory_add(project: str, agent: str, who: str, task: str, status: str, f
     if project.trim().len() == 0 { return }
     let made = fs.mkdir(project_root(project) + "/.exflow")
     let mut body = room_memory_read(project)
-    let row = "\n## " + time.iso8601(time.now_ms()) + " · " + agent_label(agent) + "\n- dipanggil: " + who + "\n- tugas: " + clip_text(task, 240) + "\n- hasil: " + status + " · " + files.to_str() + " file berubah\n"
+    let row = "\n## " + time.iso8601(time.now_ms()) + " · " + agent_label(agent) + "\n- dipanggil: " + who + "\n- tugas: " + clip_text(task, 240).replace("\n", " ") + "\n- hasil: " + status.replace("\n", " ") + " · " + files.to_str() + " file berubah\n"
     body = body + row
     let size = body.len()
     if size > 24000 {
@@ -3842,6 +3871,107 @@ fn room_memory_add(project: str, agent: str, who: str, task: str, status: str, f
         body = body.slice(cut, size)
     }
     let wrote = fs.write(room_memory_file(project), body)
+}
+
+// ------------------------------------------------------- run lease (v1) ---
+// A run belongs to the device that executes it. While the host executes, the
+// lease is refreshed here; once execution moves to the caller's device, the
+// same fields carry the heartbeat that device sends.
+const ROOM_LEASE_MS: int = 20000
+
+fn room_msg_content(mid: str) -> str {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "room_messages", mid) {
+                some(m) => { return jstr(m, "content") },
+                none => { return "" }
+            }
+        },
+        err(e) => { return "" }
+    }
+    return ""
+}
+
+fn room_msg_interrupt(mid: str, who: str, why: str) -> void {
+    match rooms_db() {
+        ok(d) => {
+            match db.get(d, "room_messages", mid) {
+                some(m) => {
+                    let st = jstr(m, "status")
+                    if st == "cancelled" || st == "done" { return }
+                    json.set_str(m, "status", "interrupted")
+                    json.set_str(m, "thinking_log", "Terputus · " + who + " " + why)
+                    db.update(d, "room_messages", mid, m)
+                    db.flush(d)
+                },
+                none => { }
+            }
+        },
+        err(e) => { }
+    }
+}
+
+// Record the stop in the shared memory so whoever continues knows where it ended.
+fn room_run_memory(rid: str, mid: str, status: str) -> void {
+    match rooms_db() {
+        ok(d) => {
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => { return }
+            }
+            match db.get(d, "room_messages", mid) {
+                some(m) => {
+                    room_memory_add(project, jstr(m, "agent"), jstr(m, "user_name"), jstr(m, "prompt"), status, 0)
+                },
+                none => { }
+            }
+        },
+        err(e) => { }
+    }
+}
+
+fn room_lease_tick() -> void {
+    match rooms_db() {
+        ok(d) => {
+            let now = time.now_ms()
+            let mut changed = false
+            let mut stops: List<str> = []
+            let mut rooms: List<str> = []
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "status") != "running" { continue }
+                if jstr(row, "executor_mode") == "host" {
+                    json.set_int(row, "heartbeat_at", now)
+                    db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                    changed = true
+                    continue
+                }
+                if now - jint(row, "heartbeat_at") <= ROOM_LEASE_MS { continue }
+                json.set_str(row, "status", "interrupted")
+                json.set_int(row, "finished_at", now)
+                db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                stops.push(jstr(row, "message_id"))
+                rooms.push(jstr(row, "room_id"))
+                changed = true
+            }
+            if changed { db.flush(d) }
+            let mut i = 0
+            for mid in stops {
+                room_msg_interrupt(mid, "pemanggil", "berhenti mengirim kabar")
+                room_run_memory(rooms[i], mid, "terputus di tengah jalan")
+                i = i + 1
+            }
+        },
+        err(e) => { }
+    }
+}
+
+fn room_lease_loop() -> int {
+    for tick in 0..100000000 {
+        room_lease_tick()
+        time.sleep_ms(5000)
+    }
+    return 0
 }
 
 fn room_member_name(rid: str, user: str) -> str {
@@ -3891,14 +4021,16 @@ fn room_context(rid: str, exclude: str) -> str {
     return clip_text(out.trim(), 6000)
 }
 
-fn room_ask(rid: str, msg_id: str, project: str, user: str, prompt: str) -> str {
+fn room_ask(rid: str, msg_id: str, project: str, user: str, prompt: str, prior: str) -> str {
     let ctx = room_context(rid, msg_id)
     let mem = clip_text(room_memory_read(project), 4000)
-    if ctx.len() == 0 && mem.len() == 0 { return prompt }
+    let done = clip_text(prior.trim(), 1500)
+    if ctx.len() == 0 && mem.len() == 0 && done.len() == 0 { return prompt }
     let who = room_member_name(rid, user)
     let mut ask = ""
     if ctx.len() > 0 { ask = "KONTEKS ROOM (percakapan bersama di room ini, terbaru di bawah):\n" + ctx + "\n\n" }
     if mem.len() > 0 { ask = ask + "MEMORI PROYEK (catatan kerja sebelumnya di proyek ini, jangan diulang):\n" + mem + "\n\n" }
+    if done.len() > 0 { ask = ask + "HASIL SEBELUMNYA (pekerjaan ini sempat terputus, lanjutkan dari sini dan jangan mengulang yang sudah jadi):\n" + done + "\n\n" }
     return ask + "TUGAS SEKARANG (dipanggil " + who + "):\n" + prompt
 }
 
@@ -3907,7 +4039,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     let model = model_for(conf)
     room_msg_label(msg_id, model)
     let events = json.list()
-    let ask = room_ask(rid, msg_id, project, user, prompt)
+    let ask = room_ask(rid, msg_id, project, user, prompt, room_msg_content(msg_id))
     let plan = generate_prd(conf, project, ask)
     if plan.len() > 0 {
         let ev = json.object()
@@ -4118,23 +4250,81 @@ fn recover_rooms() -> void {
         ok(d) => {
             let now = time.now_ms()
             for row in db.all(d, "agent_execution_queue") {
-                if jstr(row, "status") == "running" {
-                    json.set_str(row, "status", "stale")
+                // A queued row from a killed app must not start on its own: the
+                // room waits for someone to press Lanjutkan.
+                if jstr(row, "status") == "running" || jstr(row, "status") == "queued" {
+                    json.set_str(row, "status", "interrupted")
                     json.set_int(row, "finished_at", now)
                     db.update(d, "agent_execution_queue", jstr(row, "id"), row)
                     match db.get(d, "room_messages", jstr(row, "message_id")) {
                         some(m) => {
-                            json.set_str(m, "status", "error")
-                            json.set_str(m, "thinking_log", "Agen terputus karena aplikasi ditutup")
+                            json.set_str(m, "status", "interrupted")
+                            json.set_str(m, "thinking_log", "Terputus · aplikasi ditutup sebelum selesai")
                             db.update(d, "room_messages", jstr(row, "message_id"), m)
                         },
                         none => { }
                     }
+                    room_run_memory(jstr(row, "room_id"), jstr(row, "message_id"), "terputus, aplikasi ditutup")
                 }
             }
             db.flush(d)
         },
         err(e) => { }
+    }
+}
+
+
+// Any writer may pick up a run that stopped, including one left by another
+// member, and the new executor continues from the recorded partial result.
+fn h_room_resume(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let b = body_json(req)
+    let user = jstr(b, "user_id").trim()
+    let want_run = jstr(b, "run_id").trim()
+    let want_msg = jstr(b, "message_id").trim()
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa melanjutkan") }
+            let mut found = json.object()
+            for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "room_id") != rid { continue }
+                if want_run.len() > 0 && jstr(row, "id") != want_run { continue }
+                if want_msg.len() > 0 && jstr(row, "message_id") != want_msg { continue }
+                let st = jstr(row, "status")
+                if st == "interrupted" || st == "stale" || st == "error" { found = row }
+            }
+            if json.len(found) == 0 { return fail(404, "no_run", "Tidak ada pekerjaan yang bisa dilanjutkan") }
+            let now = time.now_ms()
+            let name = jstr(me, "name")
+            json.set_str(found, "status", "queued")
+            json.set_str(found, "executor_user", user)
+            json.set_str(found, "executor_name", name)
+            json.set_str(found, "resumed_by", name)
+            json.set_int(found, "heartbeat_at", now)
+            json.set_int(found, "started_at", 0)
+            json.set_int(found, "finished_at", 0)
+            json.set_int(found, "attempt", jint(found, "attempt") + 1)
+            let qid = jstr(found, "id")
+            db.update(d, "agent_execution_queue", qid, found)
+            let mid = jstr(found, "message_id")
+            match db.get(d, "room_messages", mid) {
+                some(m) => {
+                    json.set_str(m, "status", "queued")
+                    json.set_str(m, "thinking_log", "Dilanjutkan oleh " + name)
+                    json.set_str(m, "resumed_by", name)
+                    db.update(d, "room_messages", mid, m)
+                },
+                none => { }
+            }
+            db.flush(d)
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            json.set_str(o, "run_id", qid)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
     }
 }
 
@@ -4209,6 +4399,12 @@ fn h_room_agent(req: Request) -> Response {
             json.set_str(q, "status", "queued")
             json.set_int(q, "created_at", time.now_ms())
             json.set_int(q, "started_at", 0)
+            json.set_str(q, "executor_user", user)
+            json.set_str(q, "executor_name", jstr(me, "name"))
+            json.set_str(q, "executor_mode", "host")
+            json.set_str(q, "resumed_by", "")
+            json.set_int(q, "attempt", 1)
+            json.set_int(q, "heartbeat_at", time.now_ms())
             let qid = db.insert(d, "agent_execution_queue", q)
             room_touch(d, me, user)
             db.flush(d)
@@ -4481,6 +4677,9 @@ fn main() -> int {
     let room_worker = spawn(|| {
         room_worker_loop()
     })
+    let room_lease = spawn(|| {
+        room_lease_loop()
+    })
     let srv = http.server()
     srv.get("/", h_landing)
     srv.get("/preview/:id/index.html", h_preview_entry)
@@ -4533,6 +4732,7 @@ fn main() -> int {
     srv.post("/api/rooms/:id/agent", h_room_agent)
     srv.post("/api/rooms/:id/role", h_room_role)
     srv.post("/api/rooms/:id/cancel", h_room_cancel)
+    srv.post("/api/rooms/:id/resume", h_room_resume)
     srv.post("/api/rooms/:id/close", h_room_close)
     srv.static("/app/", "dist")
     srv.post("/api/license/activate", h_license_activate)
