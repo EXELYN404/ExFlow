@@ -2,7 +2,7 @@
 # Registers the license worker as the Telegram bot webhook.
 # Usage: set-telegram-webhook.sh [worker-url] [bot-token]
 # Pass the bot token explicitly: the sandbox secret TELEGRAM_BOT_TOKEN may point
-# at a different bot, and OpenHands re-injects it before every command.
+# at a different bot, and the sandbox re-injects it before every command.
 set -euo pipefail
 
 URL="${1:-https://exflow-license.exelynbooks.workers.dev}"

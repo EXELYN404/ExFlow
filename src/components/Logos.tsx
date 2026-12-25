@@ -2,7 +2,7 @@ import { useState } from 'react';
 import kiloCode from '../assets/logos/kilo-code.svg';
 import opencodeLogo from '../assets/logos/opencode.svg';
 import opencodeMark from '../assets/logos/opencode-mark.svg';
-import openHandsLogo from '../assets/logos/agent-cloud.svg';
+import agentCloudLogo from '../assets/logos/agent-cloud.svg';
 import googleLogo from '../assets/logos/google.svg';
 import githubLogo from '../assets/logos/github.svg';
 import type { AgentMeta } from '../data/agents';
@@ -22,13 +22,13 @@ export function BrandMark({ size = 30 }: { size?: number }) {
 const LOGO_SRC = {
   kilo: kiloCode,
   opencode: opencodeMark,
-  openhands: openHandsLogo,
+  openhands: agentCloudLogo,
 } as const;
 
 export const LOGO_WORDMARK = {
   kilo: kiloCode,
   opencode: opencodeLogo,
-  openhands: openHandsLogo,
+  openhands: agentCloudLogo,
 } as const;
 
 const LOGO_NAME = {

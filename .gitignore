@@ -26,7 +26,8 @@ tsconfig.tsbuildinfo
 *.aab
 *.apk
 src-tauri/gen/android/key.properties
-.openhands/
+# local agent state
+.open*/
 
 # tauri plugin build artefacts
 plugins/*/target/
