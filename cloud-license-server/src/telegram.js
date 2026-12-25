@@ -1,12 +1,17 @@
 /**
  * Telegram admin bot for the ExFlow license worker.
  *
+ * The whole flow is inline-keyboard driven: every screen is a message with
+ * buttons, and callback data carries the state (no server-side session).
+ * Text commands stay available for power users and keep the PIN gate.
+ *
  * Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_CHAT, TELEGRAM_ADMIN_PIN,
  *          TELEGRAM_WEBHOOK_SECRET, GITHUB_ADMIN_TOKEN
  * Vars:    EXFLOW_REPO (owner/name), EXFLOW_WORKFLOW (workflow file)
  */
 
 const API = (env) => `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}`;
+const PAGE = 6;
 
 const esc = (raw) =>
   String(raw ?? '')
@@ -39,10 +44,18 @@ const send = (env, chatId, html, keyboard) =>
     ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
   });
 
-const edit = (env, chatId, messageId, html) =>
-  tg(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: html, parse_mode: 'HTML' });
+const edit = (env, chatId, messageId, html, keyboard) =>
+  tg(env, 'editMessageText', {
+    chat_id: chatId,
+    message_id: messageId,
+    text: html,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+    ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+  });
 
-const answer = (env, id, text) => tg(env, 'answerCallbackQuery', { callback_query_id: id, text });
+const answer = (env, id, text) =>
+  tg(env, 'answerCallbackQuery', { callback_query_id: id, ...(text ? { text } : {}) });
 
 const admins = (env) =>
   String(env.TELEGRAM_ADMIN_CHAT ?? '')
@@ -72,36 +85,22 @@ async function setFlag(env, key, value) {
     .run();
 }
 
-const pinOk = (env, pin) => Boolean(env.TELEGRAM_ADMIN_PIN) && String(pin ?? '').trim() === String(env.TELEGRAM_ADMIN_PIN);
+const pinOk = (env, pin) =>
+  Boolean(env.TELEGRAM_ADMIN_PIN) && String(pin ?? '').trim() === String(env.TELEGRAM_ADMIN_PIN);
 
-const NEED_PIN = 'Perintah ini butuh PIN admin di akhir pesan. Contoh: <code>/cabut EXFLOW-XXXX-XXXX-XXXX 123456</code>';
+const NEED_PIN = 'Perintah teks butuh PIN admin di akhir pesan. Atau pakai tombol di /menu.';
 
-const HELP = [
-  '<b>ExFlow admin</b>',
-  '',
-  '<b>Pantau</b>',
-  '/status — ringkasan lisensi, perawatan, pemakaian hari ini',
-  '/lisensi [aktif|kosong|semua] — daftar kode',
-  '/cari &lt;kata&gt; — cari kode atau nama',
-  '/info &lt;kode&gt; — detail satu lisensi',
-  '/kuota — pemakaian harian per sesi',
-  '/log — 10 aksi admin terakhir',
-  '',
-  '<b>Kelola</b>',
-  '/perpanjang &lt;kode&gt; &lt;hari&gt; &lt;pin&gt; — tambah masa aktif',
-  '/cabut &lt;kode&gt; &lt;pin&gt; — lepas perangkat, kode jadi kosong',
-  '/kunci on|off &lt;pin&gt; — mode perawatan aplikasi',
-  '/siarkan &lt;teks&gt; — pengumuman di dalam aplikasi',
-  '/siarkan off — hapus pengumuman',
-  '',
-  '<b>Rilis</b>',
-  '/rilis — rilis terakhir di GitHub',
-  '/rilis baru &lt;versi&gt; [catatan] &lt;pin&gt; — naikkan versi, picu build APK',
-  '',
-  '/whoami — id chat ini',
-].join('\n');
+const ANNOUNCEMENTS = {
+  maint: 'Server sedang dirawat. Coba lagi 15 menit lagi.',
+  update: 'Versi baru ExFlow sudah tersedia. Buka Pengaturan lalu Periksa pembaruan.',
+  quota: 'Kuota AI hari ini hampir habis. Kuota kembali normal besok pagi.',
+};
 
-async function status(env) {
+const nav = (label = 'Menu utama') => [{ text: `◀ ${label}`, callback_data: 'm' }];
+
+/* ---------------------------------------------------------------- screens */
+
+async function statusScreen(env) {
   const counts = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM licenses GROUP BY status').all();
   const by = Object.fromEntries((counts.results ?? []).map((row) => [row.status, row.n]));
   const usage = await env.DB.prepare('SELECT COALESCE(SUM(count), 0) AS n, COUNT(*) AS s FROM rate_limits WHERE day = ?')
@@ -110,31 +109,335 @@ async function status(env) {
     .catch(() => ({ n: 0, s: 0 }));
   const maintenance = (await flag(env, 'maintenance')) === 'on';
   const notice = await flag(env, 'notice');
-  return [
+  const text = [
     '<b>Status ExFlow</b>',
+    '',
     `Lisensi aktif: <b>${by.ACTIVE ?? 0}</b>`,
     `Belum dipakai: <b>${by.UNUSED ?? 0}</b>`,
     `Total: ${(by.ACTIVE ?? 0) + (by.UNUSED ?? 0)}`,
     '',
     `Perawatan: <b>${maintenance ? 'AKTIF' : 'mati'}</b>`,
-    `Pengumuman: ${notice ? esc(notice.slice(0, 120)) : '—'}`,
-    `Pemakaian hari ini: ${usage?.n ?? 0} panggilan dari ${usage?.s ?? 0} sesi`,
+    `Pengumuman: ${notice ? esc(notice.slice(0, 140)) : '—'}`,
+    `Pemakaian hari ini: ${usage?.n ?? 0} panggilan / ${usage?.s ?? 0} sesi`,
   ].join('\n');
+  return {
+    text,
+    kb: [
+      [{ text: '🔄 Segarkan', callback_data: 'st' }, { text: '🎫 Lisensi', callback_data: 'ls:a:0' }],
+      [{ text: '📢 Pengumuman', callback_data: 'an' }, { text: '🛠 Perawatan', callback_data: 'mx' }],
+      ...nav(),
+    ],
+  };
 }
 
-async function listLicenses(env, filter) {
-  const status = filter === 'aktif' ? 'ACTIVE' : filter === 'kosong' ? 'UNUSED' : '';
-  const rows = status
-    ? await env.DB.prepare('SELECT * FROM licenses WHERE status = ? ORDER BY created_at DESC LIMIT 25').bind(status).all()
-    : await env.DB.prepare('SELECT * FROM licenses ORDER BY created_at DESC LIMIT 25').all();
+async function listScreen(env, filter, page) {
+  const status = filter === 'a' ? 'ACTIVE' : filter === 'u' ? 'UNUSED' : '';
+  const label = filter === 'a' ? 'Aktif' : filter === 'u' ? 'Belum dipakai' : 'Semua';
+  const total = await env.DB.prepare(
+    status ? 'SELECT COUNT(*) AS n FROM licenses WHERE status = ?' : 'SELECT COUNT(*) AS n FROM licenses',
+  )
+    .bind(...(status ? [status] : []))
+    .first();
+  const count = total?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(count / PAGE));
+  const current = Math.min(Math.max(0, Number(page) || 0), pages - 1);
+  const rows = await env.DB.prepare(
+    status
+      ? 'SELECT * FROM licenses WHERE status = ? ORDER BY created_at DESC LIMIT ? OFFSET ?'
+      : 'SELECT * FROM licenses ORDER BY created_at DESC LIMIT ? OFFSET ?',
+  )
+    .bind(...(status ? [status, PAGE, current * PAGE] : [PAGE, current * PAGE]))
+    .all();
   const items = rows.results ?? [];
-  if (!items.length) return 'Belum ada lisensi pada filter itu.';
-  const lines = items.map((row) => {
-    const who = row.student_name ? ` · ${esc(row.student_name)}` : '';
-    const exp = row.expires_at ? ` · s/d ${fmtDate(row.expires_at)}` : '';
-    return `<code>${row.code}</code> ${row.status}${who}${exp}`;
+
+  const kb = [
+    [
+      { text: `${filter === 'a' ? '• ' : ''}Aktif`, callback_data: 'ls:a:0' },
+      { text: `${filter === 'u' ? '• ' : ''}Kosong`, callback_data: 'ls:u:0' },
+      { text: `${filter === '0' ? '• ' : ''}Semua`, callback_data: 'ls:0:0' },
+    ],
+  ];
+  for (const row of items) {
+    const mark = row.status === 'ACTIVE' ? '🟢' : '⚪️';
+    const who = row.student_name ? ` ${row.student_name}` : '';
+    kb.push([{ text: `${mark} ${row.code}${who}`.slice(0, 60), callback_data: `ld:${row.code}` }]);
+  }
+  if (!items.length) kb.push([{ text: 'Belum ada lisensi', callback_data: `ls:${filter}:${current}` }]);
+  kb.push([
+    { text: '◀', callback_data: `ls:${filter}:${Math.max(0, current - 1)}` },
+    { text: `${current + 1}/${pages}`, callback_data: `ls:${filter}:${current}` },
+    { text: '▶', callback_data: `ls:${filter}:${Math.min(pages - 1, current + 1)}` },
+  ]);
+  kb.push(...nav());
+
+  return {
+    text: `<b>Lisensi ${label}</b>\n${count} kode · halaman ${current + 1} dari ${pages}\n\nKetuk kode untuk detail dan aksi.`,
+    kb,
+  };
+}
+
+async function detailScreen(env, code) {
+  const row = await env.DB.prepare('SELECT * FROM licenses WHERE code = ?').bind(code).first();
+  if (!row) return { text: 'Kode tidak ditemukan.', kb: [...nav('Lisensi')] };
+  const expired = row.expires_at && Number(row.expires_at) < Date.now();
+  return {
+    text: [
+      `<b>${row.code}</b>`,
+      '',
+      `Status: ${row.status === 'ACTIVE' ? '🟢 aktif' : '⚪️ belum dipakai'}${expired ? ' · ⚠️ kedaluwarsa' : ''}`,
+      `Nama: ${esc(row.student_name ?? '—')}`,
+      `Perangkat: <code>${esc(row.device_id ?? '—')}</code>`,
+      `Diaktifkan: ${fmtDate(row.activated_at)}`,
+      `Masa aktif: ${row.expires_at ? fmtDate(row.expires_at) : 'tanpa batas'}`,
+      `Dibuat: ${fmtDate(row.created_at)}`,
+    ].join('\n'),
+    kb: [
+      [
+        { text: '➕ Perpanjang', callback_data: `ex:${row.code}` },
+        { text: '⛔ Cabut', callback_data: `rv:${row.code}` },
+      ],
+      ...nav('Lisensi'),
+    ],
+  };
+}
+
+function extendScreen(code) {
+  return {
+    text: `Tambah masa aktif <b>${code}</b> berapa lama?`,
+    kb: [
+      [
+        { text: '7 hari', callback_data: `exy:${code}:7` },
+        { text: '30 hari', callback_data: `exy:${code}:30` },
+      ],
+      [
+        { text: '90 hari', callback_data: `exy:${code}:90` },
+        { text: '365 hari', callback_data: `exy:${code}:365` },
+      ],
+      [{ text: '◀ Batal', callback_data: `ld:${code}` }],
+    ],
+  };
+}
+
+function confirmExtend(code, days) {
+  return {
+    text: `Tambah <b>${days} hari</b> untuk <b>${code}</b>?`,
+    kb: [
+      [{ text: '✅ Ya, perpanjang', callback_data: `exz:${code}:${days}` }],
+      [{ text: '✖ Batal', callback_data: `ld:${code}` }],
+    ],
+  };
+}
+
+function confirmRevoke(code, second) {
+  return second
+    ? {
+        text: `Konfirmasi terakhir.\nCabut <b>${code}</b> sekarang? Perangkat lama langsung kehilangan akses.`,
+        kb: [
+          [{ text: '✅ Cabut sekarang', callback_data: `rvz:${code}` }],
+          [{ text: '✖ Batal', callback_data: `ld:${code}` }],
+        ],
+      }
+    : {
+        text: `Cabut <b>${code}</b> dari perangkatnya?\nKode kembali kosong dan bisa dipakai di perangkat lain.`,
+        kb: [
+          [{ text: '⚠️ Ya, cabut', callback_data: `rv2:${code}` }],
+          [{ text: '✖ Batal', callback_data: `ld:${code}` }],
+        ],
+      };
+}
+
+async function quotaScreen(env) {
+  const rows = await env.DB.prepare(
+    'SELECT session_token, count FROM rate_limits WHERE day = ? ORDER BY count DESC LIMIT 10',
+  )
+    .bind(day())
+    .all();
+  const items = rows.results ?? [];
+  const body = items.length
+    ? items.map((row) => `${esc(String(row.session_token).slice(0, 12))}… ${row.count}`).join('\n')
+    : 'Belum ada pemakaian hari ini.';
+  return {
+    text: `<b>Pemakaian ${day()}</b>\n\n${body}`,
+    kb: [[{ text: '🔄 Segarkan', callback_data: 'qt' }], ...nav()],
+  };
+}
+
+async function logScreen(env) {
+  const rows = await env.DB.prepare('SELECT * FROM admin_audit ORDER BY created_at DESC LIMIT 8')
+    .all()
+    .catch(() => null);
+  const items = rows?.results ?? [];
+  const body = items.length
+    ? items
+        .map((row) => `${fmtDate(row.created_at)} · ${esc(row.action)} · ${esc(String(row.detail).slice(0, 40))}`)
+        .join('\n')
+    : 'Belum ada aksi tercatat.';
+  return { text: `<b>Aksi admin terakhir</b>\n\n${body}`, kb: [[{ text: '🔄 Segarkan', callback_data: 'lg' }], ...nav()] };
+}
+
+async function announcementScreen(env) {
+  const current = await flag(env, 'notice');
+  return {
+    text: [
+      '<b>Pengumuman dalam aplikasi</b>',
+      '',
+      `Sekarang: ${current ? esc(current) : '—'}`,
+      '',
+      'Pilih teks siap pakai di bawah.',
+    ].join('\n'),
+    kb: [
+      [{ text: '🛠 Server dirawat', callback_data: 'anp:maint' }],
+      [{ text: '⬆️ Update tersedia', callback_data: 'anp:update' }],
+      [{ text: '⏳ Kuota hampir habis', callback_data: 'anp:quota' }],
+      [{ text: '🗑 Hapus pengumuman', callback_data: 'anz:off' }],
+      ...nav(),
+    ],
+  };
+}
+
+function confirmAnnouncement(key) {
+  const text = ANNOUNCEMENTS[key] ?? '';
+  return {
+    text: `Pasang pengumuman ini?\n\n<i>${esc(text)}</i>`,
+    kb: [
+      [{ text: '✅ Pasang', callback_data: `anz:${key}` }],
+      [{ text: '✖ Batal', callback_data: 'an' }],
+    ],
+  };
+}
+
+async function maintenanceScreen(env) {
+  const on = (await flag(env, 'maintenance')) === 'on';
+  return {
+    text: [
+      '<b>Mode perawatan</b>',
+      '',
+      `Status: <b>${on ? 'AKTIF' : 'mati'}</b>`,
+      '',
+      on
+        ? 'Pengguna tidak bisa memulai agen sampai mode ini dimatikan.'
+        : 'Aktifkan hanya saat memperbarui server atau memindahkan data.',
+    ].join('\n'),
+    kb: on
+      ? [[{ text: '🟢 Matikan perawatan', callback_data: 'mxc:off' }], ...nav()]
+      : [[{ text: '🔴 Aktifkan perawatan', callback_data: 'mxc:on' }], ...nav()],
+  };
+}
+
+async function releaseScreen(env) {
+  const version = await currentVersion(env);
+  return {
+    text: [
+      '<b>Rilis APK</b>',
+      '',
+      version ? `Versi di repo: <b>${version}</b>` : 'Versi repo tidak terbaca (butuh GITHUB_ADMIN_TOKEN).',
+      '',
+      'Naikkan versi lalu build APK otomatis lewat GitHub Actions.',
+    ].join('\n'),
+    kb: [
+      [{ text: '🔍 Rilis terakhir', callback_data: 'rlv' }],
+      version
+        ? [
+            { text: `⬆️ ${bump(version, 'patch')}`, callback_data: `rlc:${bump(version, 'patch')}` },
+            { text: `⬆️ ${bump(version, 'minor')}`, callback_data: `rlc:${bump(version, 'minor')}` },
+            { text: `⬆️ ${bump(version, 'major')}`, callback_data: `rlc:${bump(version, 'major')}` },
+          ]
+        : [{ text: '🔑 Token GitHub belum ada', callback_data: 'rl' }],
+      ...nav(),
+    ],
+  };
+}
+
+function confirmRelease(version) {
+  return {
+    text: `Naikkan versi ke <b>${version}</b> dan picu build APK?`,
+    kb: [
+      [{ text: '✅ Ya, build', callback_data: `rlz:${version}` }],
+      [{ text: '✖ Batal', callback_data: 'rl' }],
+    ],
+  };
+}
+
+async function releaseInfo(env) {
+  const repo = env.EXFLOW_REPO || 'EXELYN404/ExFlow';
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: ghHeaders(env) });
+  if (!res.ok) {
+    return { text: `Tidak bisa membaca rilis (${res.status}). Cek GITHUB_ADMIN_TOKEN.`, kb: [...nav('Rilis')] };
+  }
+  const data = await res.json();
+  const apk = (data.assets ?? []).find((asset) => String(asset.name).endsWith('.apk'));
+  return {
+    text: [
+      `<b>Rilis ${esc(data.tag_name)}</b>`,
+      esc(data.name ?? ''),
+      apk
+        ? `APK: ${esc(apk.name)} · ${(apk.size / 1048576).toFixed(1)} MB · ${apk.download_count} unduhan`
+        : 'APK: belum ada',
+      `Diterbitkan: ${fmtDate(new Date(data.published_at).getTime())}`,
+    ].join('\n'),
+    kb: [[{ text: '◀ Rilis', callback_data: 'rl' }], ...nav()],
+  };
+}
+
+function helpScreen() {
+  return {
+    text: [
+      '<b>Panel Admin ExFlow</b>',
+      '',
+      'Semua fitur dijalankan lewat tombol. Tidak perlu mengetik perintah.',
+      '',
+      '🎫 <b>Lisensi</b> — lihat, perpanjang, cabut',
+      '📈 <b>Kuota</b> — pemakaian AI hari ini',
+      '📢 <b>Pengumuman</b> — teks siap pakai untuk pengguna',
+      '🛠 <b>Perawatan</b> — kunci sementara aplikasi',
+      '🚀 <b>Rilis</b> — naikkan versi dan build APK',
+      '📝 <b>Log</b> — jejak aksi admin',
+    ].join('\n'),
+    kb: [...nav('Tutup')],
+  };
+}
+
+function menuScreen() {
+  return {
+    text: '<b>Panel Admin ExFlow</b>\nPilih menu.',
+    kb: [
+      [{ text: '📊 Status', callback_data: 'st' }, { text: '🎫 Lisensi', callback_data: 'ls:a:0' }],
+      [{ text: '📈 Kuota', callback_data: 'qt' }, { text: '📝 Log', callback_data: 'lg' }],
+      [{ text: '📢 Pengumuman', callback_data: 'an' }, { text: '🛠 Perawatan', callback_data: 'mx' }],
+      [{ text: '🚀 Rilis APK', callback_data: 'rl' }, { text: 'ℹ️ Bantuan', callback_data: 'hp' }],
+    ],
+  };
+}
+
+/* ------------------------------------------------------------------- data */
+
+const bump = (version, part) => {
+  const [major, minor, patch] = String(version).split('.').map(Number);
+  if (part === 'major') return `${major + 1}.0.0`;
+  if (part === 'minor') return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+};
+
+const ghHeaders = (env) => ({
+  authorization: `Bearer ${env.GITHUB_ADMIN_TOKEN}`,
+  accept: 'application/vnd.github+json',
+  'user-agent': 'ExFlow-Admin-Bot',
+  'content-type': 'application/json',
+});
+
+async function currentVersion(env) {
+  if (!env.GITHUB_ADMIN_TOKEN) return '';
+  const repo = env.EXFLOW_REPO || 'EXELYN404/ExFlow';
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/package.json?ref=master`, {
+    headers: ghHeaders(env),
   });
-  return [`<b>Lisensi (${items.length})</b>`, ...lines].join('\n');
+  if (!res.ok) return '';
+  const meta = await res.json();
+  try {
+    return JSON.parse(atob(meta.content.replace(/\n/g, ''))).version ?? '';
+  } catch {
+    return '';
+  }
 }
 
 async function findLicense(env, needle) {
@@ -147,35 +450,6 @@ async function findLicense(env, needle) {
   return env.DB.prepare('SELECT * FROM licenses WHERE student_name LIKE ? ORDER BY created_at DESC LIMIT 1')
     .bind(`%${raw}%`)
     .first();
-}
-
-async function search(env, needle) {
-  const like = `%${String(needle ?? '').trim()}%`;
-  const rows = await env.DB.prepare(
-    'SELECT * FROM licenses WHERE code LIKE ? OR student_name LIKE ? OR device_id LIKE ? ORDER BY created_at DESC LIMIT 15',
-  )
-    .bind(like, like, like)
-    .all();
-  const items = rows.results ?? [];
-  if (!items.length) return 'Tidak ada yang cocok.';
-  return [
-    `<b>Hasil "${esc(needle)}"</b>`,
-    ...items.map((row) => `<code>${row.code}</code> ${row.status}${row.student_name ? ` · ${esc(row.student_name)}` : ''}`),
-  ].join('\n');
-}
-
-async function info(env, needle) {
-  const row = await findLicense(env, needle);
-  if (!row) return 'Kode tidak ditemukan.';
-  return [
-    `<b>${row.code}</b>`,
-    `Status: ${row.status}`,
-    `Nama: ${esc(row.student_name ?? '—')}`,
-    `Perangkat: <code>${esc(row.device_id ?? '—')}</code>`,
-    `Aktif: ${fmtDate(row.activated_at)}`,
-    `Kedaluwarsa: ${row.expires_at ? fmtDate(row.expires_at) : 'tanpa batas'}`,
-    `Dibuat: ${fmtDate(row.created_at)}`,
-  ].join('\n');
 }
 
 async function extend(env, needle, days) {
@@ -199,51 +473,6 @@ async function revoke(env, needle) {
   return { ok: true, message: `<b>${row.code}</b> dilepas. Kode bisa dipakai di perangkat lain.` };
 }
 
-async function quota(env) {
-  const rows = await env.DB.prepare(
-    'SELECT session_token, count FROM rate_limits WHERE day = ? ORDER BY count DESC LIMIT 15',
-  )
-    .bind(day())
-    .all();
-  const items = rows.results ?? [];
-  if (!items.length) return 'Belum ada pemakaian hari ini.';
-  return [
-    `<b>Pemakaian ${day()}</b>`,
-    ...items.map((row) => `${esc(String(row.session_token).slice(0, 10))}… ${row.count}`),
-  ].join('\n');
-}
-
-async function recentLog(env) {
-  const rows = await env.DB.prepare('SELECT * FROM admin_audit ORDER BY created_at DESC LIMIT 10').all().catch(() => null);
-  const items = rows?.results ?? [];
-  if (!items.length) return 'Belum ada aksi tercatat.';
-  return [
-    '<b>Aksi terakhir</b>',
-    ...items.map((row) => `${fmtDate(row.created_at)} · ${esc(row.action)} · ${esc(String(row.detail).slice(0, 60))}`),
-  ].join('\n');
-}
-
-const ghHeaders = (env) => ({
-  authorization: `Bearer ${env.GITHUB_ADMIN_TOKEN}`,
-  accept: 'application/vnd.github+json',
-  'user-agent': 'ExFlow-Admin-Bot',
-  'content-type': 'application/json',
-});
-
-async function latestRelease(env) {
-  const repo = env.EXFLOW_REPO || 'EXELYN404/ExFlow';
-  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: ghHeaders(env) });
-  if (!res.ok) return `Tidak bisa membaca rilis (${res.status}).`;
-  const data = await res.json();
-  const apk = (data.assets ?? []).find((asset) => String(asset.name).endsWith('.apk'));
-  return [
-    `<b>Rilis ${esc(data.tag_name)}</b>`,
-    esc(data.name ?? ''),
-    `APK: ${apk ? `${esc(apk.name)} · ${(apk.size / 1048576).toFixed(1)} MB · ${apk.download_count} unduhan` : 'belum ada'}`,
-    `Diterbitkan: ${fmtDate(new Date(data.published_at).getTime())}`,
-  ].join('\n');
-}
-
 async function bumpFile(env, path, update, message) {
   const repo = env.EXFLOW_REPO || 'EXELYN404/ExFlow';
   const base = `https://api.github.com/repos/${repo}/contents/${path}`;
@@ -256,53 +485,128 @@ async function bumpFile(env, path, update, message) {
   const put = await fetch(base, {
     method: 'PUT',
     headers: ghHeaders(env),
-    body: JSON.stringify({
-      message,
-      content: btoa(next),
-      sha: meta.sha,
-      branch: 'master',
-    }),
+    body: JSON.stringify({ message, content: btoa(next), sha: meta.sha, branch: 'master' }),
   });
   return put.ok ? { ok: true, changed: true } : { ok: false, message: `Gagal menulis ${path} (${put.status})` };
 }
 
-async function release(env, version, notes) {
+async function release(env, version) {
   const clean = String(version ?? '').trim().replace(/^v/, '');
   if (!/^\d+\.\d+\.\d+$/.test(clean)) return { ok: false, message: 'Format versi harus x.y.z' };
+  if (!env.GITHUB_ADMIN_TOKEN) return { ok: false, message: 'GITHUB_ADMIN_TOKEN belum dipasang.' };
   const repo = env.EXFLOW_REPO || 'EXELYN404/ExFlow';
-  const bump = (text) => text.replace(/("version"\s*:\s*")[^"]+(")/, `$1${clean}$2`);
+  const apply = (text) => text.replace(/("version"\s*:\s*")[^"]+(")/, `$1${clean}$2`);
 
-  const pkg = await bumpFile(env, 'package.json', bump, `Release ${clean}`);
+  const pkg = await bumpFile(env, 'package.json', apply, `Release ${clean}`);
   if (!pkg.ok) return pkg;
 
   const conf = await bumpFile(
     env,
     'src-tauri/tauri.conf.json',
     (text) => {
-      const withVersion = bump(text);
+      const withVersion = apply(text);
       const current = /"versionCode"\s*:\s*(\d+)/.exec(withVersion);
-      const nextCode = current ? Number(current[1]) + 1 : 1;
-      return current
-        ? withVersion.replace(/("versionCode"\s*:\s*)\d+/, `$1${nextCode}`)
-        : withVersion;
+      return current ? withVersion.replace(/("versionCode"\s*:\s*)\d+/, `$1${Number(current[1]) + 1}`) : withVersion;
     },
     `Release ${clean}`,
   );
   if (!conf.ok) return conf;
 
   const workflow = env.EXFLOW_WORKFLOW || 'android.yml';
-  const dispatch = await fetch(
-    `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`,
-    { method: 'POST', headers: ghHeaders(env), body: JSON.stringify({ ref: 'master' }) },
-  );
+  const dispatch = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+    method: 'POST',
+    headers: ghHeaders(env),
+    body: JSON.stringify({ ref: 'master' }),
+  });
   if (!dispatch.ok) return { ok: false, message: `Versi dinaikkan, tapi build gagal dipicu (${dispatch.status})` };
-
-  const note = String(notes ?? '').trim();
-  if (note) await setFlag(env, 'release_notes', note);
   return { ok: true, message: `Versi ${clean} di-commit ke master dan build APK sudah dipicu.` };
 }
 
-/** Webhook entry: returns 200 for anything so Telegram never retries. */
+/* ----------------------------------------------------------------- router */
+
+async function render(env, data) {
+  const [kind, a, b] = String(data ?? '').split(':');
+  switch (kind) {
+    case 'm':
+      return menuScreen();
+    case 'hp':
+      return helpScreen();
+    case 'st':
+      return statusScreen(env);
+    case 'ls':
+      return listScreen(env, a || '0', Number(b) || 0);
+    case 'ld':
+      return detailScreen(env, a);
+    case 'ex':
+      return extendScreen(a);
+    case 'exy':
+      return confirmExtend(a, b);
+    case 'qt':
+      return quotaScreen(env);
+    case 'lg':
+      return logScreen(env);
+    case 'an':
+      return announcementScreen(env);
+    case 'anp':
+      return confirmAnnouncement(a);
+    case 'mx':
+      return maintenanceScreen(env);
+    case 'rl':
+      return releaseScreen(env);
+    case 'rlv':
+      return releaseInfo(env);
+    case 'rlc':
+      return confirmRelease(a);
+    case 'rv':
+      return confirmRevoke(a, false);
+    case 'rv2':
+      return confirmRevoke(a, true);
+    default:
+      return menuScreen();
+  }
+}
+
+async function execute(env, chatId, data) {
+  const [kind, a, b] = String(data ?? '').split(':');
+  if (kind === 'exz') {
+    const result = await extend(env, a, b);
+    await audit(env, chatId, 'perpanjang', `${a} ${b} hari`);
+    return { ...result, back: `ld:${a}` };
+  }
+  if (kind === 'rvz') {
+    const result = await revoke(env, a);
+    await audit(env, chatId, 'cabut', a);
+    return { ...result, back: 'ls:a:0' };
+  }
+  if (kind === 'mxc') {
+    const on = a === 'on';
+    await setFlag(env, 'maintenance', on ? 'on' : 'off');
+    await audit(env, chatId, 'perawatan', on ? 'on' : 'off');
+    return {
+      ok: true,
+      message: on ? 'Mode perawatan aktif. Aplikasi menolak permintaan baru.' : 'Mode perawatan dimatikan.',
+      back: 'mx',
+    };
+  }
+  if (kind === 'anz') {
+    const text = a === 'off' ? '' : ANNOUNCEMENTS[a] ?? '';
+    await setFlag(env, 'notice', text);
+    await audit(env, chatId, 'pengumuman', text.slice(0, 120) || 'hapus');
+    return {
+      ok: true,
+      message: text ? `Pengumuman terpasang:\n\n<i>${esc(text)}</i>` : 'Pengumuman dihapus.',
+      back: 'an',
+    };
+  }
+  if (kind === 'rlz') {
+    const result = await release(env, a);
+    await audit(env, chatId, 'rilis', a);
+    return { ...result, back: 'rl' };
+  }
+  return { ok: false, message: 'Aksi tidak dikenal.', back: 'm' };
+}
+
+/** Webhook entry: always 200 so Telegram never retries. */
 export async function handleTelegram(request, env) {
   if (!env.TELEGRAM_BOT_TOKEN) return new Response('bot belum diatur', { status: 200 });
   const secret = env.TELEGRAM_WEBHOOK_SECRET;
@@ -316,139 +620,129 @@ export async function handleTelegram(request, env) {
     const query = update.callback_query;
     const chatId = query.message?.chat?.id;
     const messageId = query.message?.message_id;
+    const data = String(query.data ?? '');
     if (!isAdmin(env, chatId)) {
       await answer(env, query.id, 'Bukan admin.');
       return new Response('ok');
     }
-    const [kind, action, arg] = String(query.data ?? '').split(':');
-    if (kind !== 'ok') {
-      await answer(env, query.id, 'Dibatalkan.');
-      if (messageId) await edit(env, chatId, messageId, 'Dibatalkan.');
-      return new Response('ok');
+    let screen;
+    if (/^(exz|rvz|mxc|anz|rlz):/.test(data)) {
+      const result = await execute(env, chatId, data);
+      screen = {
+        text: result.message,
+        kb: [[{ text: '◀ Kembali', callback_data: result.back }], ...nav()],
+      };
+      await answer(env, query.id, result.ok ? 'Selesai.' : 'Gagal.');
+    } else {
+      screen = await render(env, data);
+      await answer(env, query.id);
     }
-    let result = { ok: false, message: 'Aksi tidak dikenal.' };
-    if (action === 'cabut') result = await revoke(env, arg);
-    if (action === 'perpanjang') {
-      const [needle, days] = String(arg ?? '').split('|');
-      result = await extend(env, needle, days);
-    }
-    if (action === 'kunci') {
-      await setFlag(env, 'maintenance', arg === 'on' ? 'on' : 'off');
-      result = { ok: true, message: arg === 'on' ? 'Mode perawatan aktif. Aplikasi menolak permintaan baru.' : 'Mode perawatan dimatikan.' };
-    }
-    if (action === 'rilis') {
-      const [version, ...rest] = String(arg ?? '').split('|');
-      result = await release(env, version, rest.join('|'));
-    }
-    await audit(env, chatId, action, arg);
-    await answer(env, query.id, result.ok ? 'Dijalankan.' : 'Gagal.');
-    if (messageId) await edit(env, chatId, messageId, result.message);
+    if (messageId) await edit(env, chatId, messageId, screen.text, screen.kb);
+    else await send(env, chatId, screen.text, screen.kb);
     return new Response('ok');
   }
 
   const message = update.message ?? update.channel_post;
+  const chatId = message?.chat?.id;
   if (!message?.text) return new Response('ok');
-  const chatId = message.chat.id;
+
+  if (!isAdmin(env, chatId)) {
+    await send(
+      env,
+      chatId,
+      `Chat ini belum diizinkan.\nChat id: <code>${chatId}</code>\nTambahkan id itu ke secret <code>TELEGRAM_ADMIN_CHAT</code>.`,
+    );
+    return new Response('ok');
+  }
+
   const text = String(message.text).trim();
-  if (!text.startsWith('/')) return new Response('ok');
+  if (!text.startsWith('/')) {
+    const screen = menuScreen();
+    await send(env, chatId, screen.text, screen.kb);
+    return new Response('ok');
+  }
 
   const [rawCmd, ...args] = text.split(/\s+/);
   const cmd = rawCmd.slice(1).split('@')[0].toLowerCase();
 
+  const screenFor = async (data) => {
+    const screen = await render(env, data);
+    await send(env, chatId, screen.text, screen.kb);
+  };
+
+  if (['start', 'menu', 'help'].includes(cmd)) return screenFor('m').then(() => new Response('ok'));
   if (cmd === 'whoami') {
     await send(env, chatId, `Chat id: <code>${chatId}</code>`);
     return new Response('ok');
   }
-  if (!isAdmin(env, chatId)) {
-    await send(env, chatId, `Chat ini belum diizinkan.\nChat id: <code>${chatId}</code>\nTambahkan id itu ke secret <code>TELEGRAM_ADMIN_CHAT</code>.`);
-    return new Response('ok');
-  }
-
-  const confirm = async (action, arg, question) => {
-    await send(env, chatId, question, [[
-      { text: 'Ya, jalankan', callback_data: `ok:${action}:${arg}`.slice(0, 64) },
-      { text: 'Batal', callback_data: `no:${action}` },
-    ]]);
-  };
-
-  if (cmd === 'start' || cmd === 'help') {
-    await send(env, chatId, HELP);
-    return new Response('ok');
-  }
-  if (cmd === 'status') {
-    await send(env, chatId, await status(env));
-    return new Response('ok');
-  }
+  if (cmd === 'status') return screenFor('st').then(() => new Response('ok'));
   if (cmd === 'lisensi') {
-    await send(env, chatId, await listLicenses(env, (args[0] ?? '').toLowerCase()));
-    return new Response('ok');
+    const filter = args[0] === 'aktif' ? 'a' : args[0] === 'kosong' ? 'u' : '0';
+    return screenFor(`ls:${filter}:0`).then(() => new Response('ok'));
+  }
+  if (cmd === 'kuota') return screenFor('qt').then(() => new Response('ok'));
+  if (cmd === 'log') return screenFor('lg').then(() => new Response('ok'));
+  if (cmd === 'rilis') return screenFor('rl').then(() => new Response('ok'));
+
+  if (cmd === 'info') {
+    const row = await findLicense(env, args[0]);
+    return (row ? screenFor(`ld:${row.code}`) : send(env, chatId, 'Kode tidak ditemukan.')).then(() => new Response('ok'));
   }
   if (cmd === 'cari') {
-    await send(env, chatId, await search(env, args.join(' ')));
-    return new Response('ok');
-  }
-  if (cmd === 'info') {
-    await send(env, chatId, await info(env, args[0]));
-    return new Response('ok');
-  }
-  if (cmd === 'kuota') {
-    await send(env, chatId, await quota(env));
-    return new Response('ok');
-  }
-  if (cmd === 'log') {
-    await send(env, chatId, await recentLog(env));
-    return new Response('ok');
-  }
-  if (cmd === 'cabut') {
-    if (!pinOk(env, args[1])) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
-    const row = await findLicense(env, args[0]);
-    if (!row) return send(env, chatId, 'Kode tidak ditemukan.').then(() => new Response('ok'));
-    await confirm('cabut', row.code, `Lepas <b>${row.code}</b> dari perangkatnya?`);
+    const like = `%${args.join(' ')}%`;
+    const rows = await env.DB.prepare(
+      'SELECT code FROM licenses WHERE code LIKE ? OR student_name LIKE ? OR device_id LIKE ? ORDER BY created_at DESC LIMIT 6',
+    )
+      .bind(like, like, like)
+      .all();
+    const items = rows.results ?? [];
+    const kb = items.length
+      ? items.map((row) => [{ text: row.code, callback_data: `ld:${row.code}` }])
+      : [[{ text: 'Tidak ada hasil', callback_data: 'ls:0:0' }]];
+    await send(env, chatId, `<b>Hasil "${esc(args.join(' '))}"</b>`, [...kb, ...nav()]);
     return new Response('ok');
   }
   if (cmd === 'perpanjang') {
     if (!pinOk(env, args[2])) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
     const row = await findLicense(env, args[0]);
     if (!row) return send(env, chatId, 'Kode tidak ditemukan.').then(() => new Response('ok'));
-    const days = Math.max(1, Math.min(Number(args[1]) || 30, 3650));
-    await confirm('perpanjang', `${row.code}|${days}`, `Tambah <b>${days} hari</b> untuk <b>${row.code}</b>?`);
+    const result = await extend(env, row.code, args[1]);
+    await audit(env, chatId, 'perpanjang', `${row.code} ${args[1]}`);
+    await send(env, chatId, result.message);
+    return new Response('ok');
+  }
+  if (cmd === 'cabut') {
+    if (!pinOk(env, args[1])) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
+    const result = await revoke(env, args[0]);
+    await audit(env, chatId, 'cabut', args[0]);
+    await send(env, chatId, result.message);
     return new Response('ok');
   }
   if (cmd === 'kunci') {
     if (!pinOk(env, args[1])) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
-    const mode = (args[0] ?? '').toLowerCase() === 'on' ? 'on' : 'off';
-    if (mode === 'off') {
-      await setFlag(env, 'maintenance', 'off');
-      await audit(env, chatId, 'kunci', 'off');
-      await send(env, chatId, 'Mode perawatan dimatikan.');
-      return new Response('ok');
-    }
-    await confirm('kunci', 'on', 'Aktifkan mode perawatan? Pengguna tidak bisa memulai agen sampai dimatikan.');
+    const on = (args[0] ?? '').toLowerCase() === 'on';
+    await setFlag(env, 'maintenance', on ? 'on' : 'off');
+    await audit(env, chatId, 'perawatan', on ? 'on' : 'off');
+    await send(env, chatId, on ? 'Mode perawatan aktif.' : 'Mode perawatan dimatikan.');
     return new Response('ok');
   }
   if (cmd === 'siarkan') {
     const note = args.join(' ').trim();
-    await setFlag(env, 'notice', /^off$/i.test(note) ? '' : note);
-    await audit(env, chatId, 'siarkan', note.slice(0, 120));
-    await send(env, chatId, note && !/^off$/i.test(note) ? 'Pengumuman dipasang di aplikasi.' : 'Pengumuman dihapus.');
+    const off = /^off$/i.test(note);
+    await setFlag(env, 'notice', off ? '' : note);
+    await audit(env, chatId, 'pengumuman', note.slice(0, 120) || 'hapus');
+    await send(env, chatId, off ? 'Pengumuman dihapus.' : 'Pengumuman terpasang.');
     return new Response('ok');
   }
-  if (cmd === 'rilis') {
-    if ((args[0] ?? '').toLowerCase() === 'baru') {
-      const version = args[1] ?? '';
-      const rest = args.slice(2);
-      const pin = rest.length ? rest[rest.length - 1] : '';
-      if (!pinOk(env, pin)) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
-      const notes = rest.slice(0, -1).join(' ');
-      await confirm('rilis', `${version}|${notes}`.slice(0, 60), `Naikkan versi ke <b>${esc(version)}</b> dan picu build APK?`);
-      return new Response('ok');
-    }
-    await send(env, chatId, await latestRelease(env));
+  if (cmd === 'rilis' && (args[0] ?? '').toLowerCase() === 'baru') {
+    if (!pinOk(env, args[args.length - 1])) return send(env, chatId, NEED_PIN).then(() => new Response('ok'));
+    const result = await release(env, args[1]);
+    await audit(env, chatId, 'rilis', args[1]);
+    await send(env, chatId, result.message);
     return new Response('ok');
   }
 
-  await send(env, chatId, 'Perintah tidak dikenal. Ketik /help.');
-  return new Response('ok');
+  return screenFor('m').then(() => new Response('ok'));
 }
 
 /** Public flags the app reads on startup. */
@@ -456,8 +750,11 @@ export async function appNotice(env) {
   const maintenance = (await flag(env, 'maintenance')) === 'on';
   const notice = await flag(env, 'notice');
   const notes = await flag(env, 'release_notes');
-  return new Response(
-    JSON.stringify({ ok: true, maintenance, notice, notes }),
-    { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' } },
-  );
+  return new Response(JSON.stringify({ ok: true, maintenance, notice, notes }), {
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    },
+  });
 }
