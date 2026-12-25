@@ -351,6 +351,17 @@ export function AgentPage() {
                   <p className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
                     <Loader2 size={11} className="animate-spin" /> {run.status || 'Bekerja…'}
                   </p>
+                  {run.live && (
+                    <div className="mt-2 rounded-[12px] bg-elevated/70 px-2.5 py-2">
+                      <p className="mb-1 flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-silver">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink" /> Sedang menyusun
+                      </p>
+                      <pre className="max-h-[168px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10.5px] leading-relaxed text-muted">
+                        {run.live.length > 1400 ? `…${run.live.slice(-1400)}` : run.live}
+                        <span className="ml-0.5 inline-block h-3 w-[2px] animate-pulse bg-ink align-middle" />
+                      </pre>
+                    </div>
+                  )}
                   {run.plan && (
                     <details className="mt-1.5 rounded-[10px] bg-elevated px-2.5 py-1.5">
                       <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-[0.1em] text-silver">

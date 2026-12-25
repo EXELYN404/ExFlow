@@ -48,6 +48,7 @@ type RoomMessage = {
   content: string;
   prompt?: string;
   thinking_log?: string;
+  live?: string;
   tool_calls?: ToolCall[];
   status: 'queued' | 'streaming' | 'done' | 'error' | 'cancelled';
   created_at: number;
@@ -145,6 +146,12 @@ function AgentBubble({ message }: { message: RoomMessage }) {
               <span className="h-1.5 w-1.5 animate-pulseSoft rounded-full bg-warn" />
               {message.thinking_log || 'Bekerja'}
             </p>
+          )}
+
+          {busy && message.live && (
+            <pre className="mt-1.5 max-h-[132px] overflow-y-auto whitespace-pre-wrap break-words rounded-[10px] bg-elevated/70 px-2 py-1.5 font-mono text-[10px] leading-relaxed text-muted">
+              {message.live.length > 900 ? `…${message.live.slice(-900)}` : message.live}
+            </pre>
           )}
 
           {!busy && (message.status === 'cancelled' || message.status === 'error') && message.thinking_log && (

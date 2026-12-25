@@ -166,6 +166,29 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     setRun(next);
   }, []);
 
+  const liveTick = run !== null && selectedId ? selectedId : '';
+  useEffect(() => {
+    if (!liveTick) return;
+    let stop = false;
+    const id = window.setInterval(async () => {
+      if (stop) return;
+      try {
+        const res = await api.get<{ text: string }>(`/agent/live?project=${encodeURIComponent(liveTick)}`);
+        const current = runRef.current;
+        if (!current || stop) return;
+        const text = (res.text ?? '').trim();
+        if (!text || text === current.live) return;
+        pushRun({ ...current, live: text });
+      } catch {
+        /* engine busy: keep the last text */
+      }
+    }, 400);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [liveTick, pushRun]);
+
   const append = useCallback((message: Omit<ChatMessage, 'id' | 'at'>) => {
     setMessages((prev) => [
       ...prev,
@@ -749,7 +772,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         const kind = data.t ?? '';
         if (kind === 'start' || kind === 'status') {
           const current = runRef.current ?? { status: '', tools: [] };
-          pushRun({ status: data.text ?? '', tools: current.tools, plan: current.plan });
+          pushRun({ status: data.text ?? '', tools: current.tools, plan: current.plan, live: current.live });
           return;
         }
         if (kind === 'tool') {
@@ -760,19 +783,19 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             ok: Boolean(data.ok),
             detail: data.detail ?? '',
           };
-          pushRun({ status: current.status, tools: [...current.tools, tool], plan: current.plan });
+          pushRun({ status: current.status, tools: [...current.tools, tool], plan: current.plan, live: '' });
           return;
         }
         if (kind === 'prd') {
           const current = runRef.current ?? { status: '', tools: [] };
-          pushRun({ status: 'Rencana siap · mulai menulis', tools: current.tools, plan: data.text ?? '' });
+          pushRun({ status: 'Rencana siap · mulai menulis', tools: current.tools, plan: data.text ?? '', live: current.live });
           setPrdTick((n) => n + 1);
           return;
         }
         if (kind === 'message') {
           append({ role: 'agent', text: data.text ?? '', tools: runRef.current?.tools ?? [] });
           const current = runRef.current ?? { status: '', tools: [] };
-          pushRun({ status: 'Memproses hasil…', tools: current.tools, plan: current.plan });
+          pushRun({ status: 'Memproses hasil…', tools: current.tools, plan: current.plan, live: '' });
           return;
         }
         if (kind === 'done') {

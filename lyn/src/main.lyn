@@ -25,6 +25,7 @@ let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
 let ws_ready: bool = fs.mkdir(WORKSPACE).unwrap_or(false)
 let conf_ready: bool = fs.mkdir(CONF_DIR).unwrap_or(false)
+let live_ready: bool = fs.mkdir(CONF_DIR + "/live").unwrap_or(false)
 
 // ---------------------------------------------------------------- utils ---
 fn bstr(v: bool) -> str { return if v { "true" } else { "false" } }
@@ -441,6 +442,20 @@ fn update_release(body: str) -> Json {
     json.set_int(o, "size", size)
     json.set_str(o, "sha256", jstr(parsed, "sha256"))
     return o
+}
+
+fn h_agent_live(req: Request) -> Response {
+    let id = req.query("project").unwrap_or("").trim()
+    let o = json.object()
+    if !valid_id(id) {
+        json.set_str(o, "text", "")
+        return http.json(400, json.encode(o))
+    }
+    let p = CONF_DIR + "/live/" + id + ".txt"
+    let text = if fs.exists(p) { fs.read(p).unwrap_or("") } else { "" }
+    json.set_str(o, "text", text)
+    json.set_int(o, "size", text.len())
+    return http.json(200, json.encode(o))
 }
 
 fn h_update_check(req: Request) -> Response {
@@ -1124,9 +1139,11 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
     let mut ditegur = false
     let mut lint_try = 0
     let mut reviewed = false
+    let live = CONF_DIR + "/live/" + id + ".txt"
     while round < HARD_CAP {
         agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + ")")
-        let res = chat_complete(conf, msgs, 0)
+        let r0 = fs.write(live, "")
+        let res = chat_complete_stream(conf, msgs, 0, live)
         if !jbool(res, "ok") {
             let status = jint(res, "status")
             let raw = jstr(res, "error")
@@ -1142,6 +1159,7 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
             if status == 429 || status == 402 {
                 hint = "Rute gratis sedang dibatasi provider (satu permintaan per beberapa detik, dan agen butuh beberapa langkah). Sambungkan akun lewat tombol di baris agen untuk agen penuh. "
             }
+            let clean = fs.remove(live)
             agent_event(ws, "error", hint + "Provider menolak permintaan: " + short)
             touch_project(id, true)
             agent_event(ws, "done", "Berhenti karena error.")
@@ -1178,6 +1196,7 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         }
         if count == 0 {
             touch_project(id, true)
+            let clean = fs.remove(live)
             agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
             return 0
         }
@@ -1395,6 +1414,89 @@ fn free_fallbacks() -> List<str> {
         if t.contains("|") { out.push(t) }
     }
     return out
+}
+
+fn sse_deltas(raw: str) -> str {
+    let mut content = ""
+    for line in raw.split("\n") {
+        let l = line.trim()
+        if !l.starts_with("data:") { continue }
+        let data = l.slice(5, l.len()).trim()
+        if data.len() == 0 || data == "[DONE]" { continue }
+        let p = json.parse_or(data, json.object())
+        let d = json.get(p, "choices.0.delta.content").unwrap_or("")
+        if d.len() > 0 { content = content + d }
+    }
+    return content
+}
+
+fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: int, live: str) -> Json {
+    let out = json.object()
+    json.set_str(out, "model", model)
+    let body = json.object()
+    json.set_str(body, "model", model)
+    json.set(body, "messages", msgs)
+    json.set_bool(body, "stream", true)
+    if max_tokens > 0 { json.set_int(body, "max_tokens", max_tokens) }
+    if url.contains("nvidia") {
+        let opts = json.object()
+        json.set_bool(opts, "enable_thinking", false)
+        json.set(body, "chat_template_kwargs", opts)
+    }
+    let headers = auth_headers(key)
+    let posted = http.stream_post(url, json.encode(body), headers, |chunk: str| {
+        let piece = sse_deltas(chunk)
+        if piece.len() > 0 && live.len() > 0 { fs.append_text(live, piece) }
+        true
+    })
+    match posted {
+        err(e) => {
+            json.set_str(out, "error", e)
+            return out
+        },
+        ok(code) => {
+            json.set_int(out, "status", code)
+        }
+    }
+    let content = if live.len() > 0 { fs.read(live).unwrap_or("").trim() } else { "" }
+    if content.len() > 0 {
+        json.set_bool(out, "ok", true)
+        json.set_str(out, "content", content)
+        return out
+    }
+    json.set_str(out, "error", "Model mengembalikan jawaban kosong")
+    return out
+}
+
+fn chat_complete_stream(c: Json, msgs: Json, max_tokens: int, live: str) -> Json {
+    let base = base_for(c)
+    if base.len() == 0 { return err_json("Rute model belum diatur") }
+    let mut key = key_for(c)
+    if key.len() == 0 && conf_provider(c) == "free" { key = free_key() }
+    let models = candidate_models(c)
+    if models.len() == 0 { return err_json("Model belum dipilih") }
+    let mut last = err_json("Model tidak menjawab")
+    for m in models {
+        let res = call_chat_stream_url(base + "/chat/completions", key, m, msgs, max_tokens, live)
+        if jbool(res, "ok") {
+            json.set_str(res, "provider", conf_provider(c))
+            return res
+        }
+        last = res
+    }
+    if conf_provider(c) == "free" {
+        for pair in free_fallbacks() {
+            let url = pair.split("|")[0].trim()
+            let model = pair.split("|")[1].trim()
+            let res = call_chat_stream_url(url, "", model, msgs, max_tokens, live)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", "free fallback")
+                return res
+            }
+            last = res
+        }
+    }
+    return last
 }
 
 fn chat_complete(c: Json, msgs: Json, max_tokens: int) -> Json {
@@ -3228,7 +3330,13 @@ fn room_by_code(d: Db, code: str) -> Json {
 fn room_messages_since(d: Db, room_id: str, since: int) -> List<Json> {
     let out = json.list()
     for row in db.all(d, "room_messages") {
-        if jstr(row, "room_id") == room_id && jint(row, "created_at") >= since { json.push(out, row) }
+        if jstr(row, "room_id") == room_id && jint(row, "created_at") >= since {
+            if jstr(row, "status") == "streaming" {
+                let lp = CONF_DIR + "/live/room-" + jstr(row, "id") + ".txt"
+                if fs.exists(lp) { json.set_str(row, "live", fs.read(lp).unwrap_or("")) }
+            }
+            json.push(out, row)
+        }
     }
     // db.all walks a hash map, so chat order has to be rebuilt from timestamps.
     let wrap = json.object()
@@ -3702,6 +3810,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     let mut ditegur = false
     let mut lint_try = 0
     let mut reviewed = false
+    let live = CONF_DIR + "/live/room-" + msg_id + ".txt"
     while round < HARD_CAP {
         if room_msg_status(msg_id) == "cancelled" {
             room_queue_done(qid, "cancelled")
@@ -3709,7 +3818,8 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
         }
         thinking = "Langkah " + (round + 1).to_str() + " · menunggu " + model
         room_msg_update(msg_id, content, "streaming", thinking, events)
-        let res = chat_complete(conf, msgs, 0)
+        let r0 = fs.write(live, "")
+        let res = chat_complete_stream(conf, msgs, 0, live)
         if !jbool(res, "ok") {
             let raw = jstr(res, "error")
             let short = if raw.len() > 240 { raw.slice(0, 240) + "..." } else { raw }
@@ -3765,6 +3875,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
         }
         if count == 0 {
             thinking = "Selesai · " + touched.to_str() + " file berubah"
+            let clean_live = fs.remove(live)
             room_msg_update(msg_id, content, "done", thinking, events)
             room_queue_done(qid, "done")
             touch_project(project, true)
@@ -4284,6 +4395,7 @@ fn main() -> int {
     srv.post("/api/agents/:agent/login", h_agent_login)
     srv.get("/oauth/agent/:agent/callback", h_agent_oauth_callback)
     srv.get("/api/update/check", h_update_check)
+    srv.get("/api/agent/live", h_agent_live)
     srv.post("/api/rooms", h_room_create)
     srv.post("/api/rooms/join", h_room_join)
     srv.get("/api/rooms", h_room_list)
