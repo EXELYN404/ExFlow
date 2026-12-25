@@ -40,15 +40,21 @@ fn body_json(req: Request) -> Json {
     return json.parse_or(req.body, json.object())
 }
 
+// A guest device reads these answers from another origin, so every JSON
+// response carries the CORS grant the preflight already advertises.
 fn ok_json(body: str) -> Response {
-    return http.json(200, body)
+    let r = http.json(200, body)
+    http.cors(r, "*")
+    return r
 }
 
 fn fail(code: int, error: str, message: str) -> Response {
     let o = json.object()
     json.set_str(o, "error", error)
     json.set_str(o, "message", message)
-    return http.json(code, json.encode(o))
+    let r = http.json(code, json.encode(o))
+    http.cors(r, "*")
+    return r
 }
 
 fn slugify(s: str) -> str {
@@ -3012,13 +3018,19 @@ fn preview_empty_page(id: str) -> str {
     return head + intro + rows + "</ul></body></html>"
 }
 
+fn preview_html(code: int, body: str) -> Response {
+    let r = http.html(code, body)
+    http.cors(r, "*")
+    return r
+}
+
 fn h_preview_entry(req: Request) -> Response {
     let id = req.param("id").unwrap_or("")
-    if !valid_id(id) { return http.html(404, "<p>Proyek tidak ditemukan.</p>") }
+    if !valid_id(id) { return preview_html(404, "<p>Proyek tidak ditemukan.</p>") }
     let root = project_root(id)
-    if !fs.exists(root) { return http.html(404, "<p>Proyek tidak ditemukan.</p>") }
+    if !fs.exists(root) { return preview_html(404, "<p>Proyek tidak ditemukan.</p>") }
     let entry = find_entry(root)
-    if entry.len() == 0 { return http.html(200, preview_empty_page(id)) }
+    if entry.len() == 0 { return preview_html(200, preview_empty_page(id)) }
     let mut body = fs.read(root + "/" + entry).unwrap_or("")
     let mut dir = ""
     let parts = entry.split("/")
@@ -3034,7 +3046,7 @@ fn h_preview_entry(req: Request) -> Response {
         let tag = "<base href=\"/preview/" + id + "/" + dir + "/\">"
         if body.lower().contains("<head>") { body = body.replace("<head>", "<head>" + tag) } else { body = tag + body }
     }
-    return http.html(200, body)
+    return preview_html(200, body)
 }
 
 fn h_prd_get(req: Request) -> Response {
@@ -3152,7 +3164,7 @@ fn model_entry(id: str, name: str, provider: str, model: str, base: str, is_free
 fn model_registry() -> List<Json> {
     let out = json.list()
     json.push(out, model_entry("free-auto", "Auto Free", "free", "", free_base(), true, "Rute gratis ExFlow, memilih model yang hidup"))
-    json.push(out, model_entry("pollinations-openai", "Pollinations OpenAI", "custom", "openai", "https://text.pollinations.ai", true, "Gratis, satu permintaan per 45 detik"))
+    json.push(out, model_entry("pollinations-openai", "Pollinations OpenAI", "custom", "openai", "https://text.pollinations.ai/openai", true, "Gratis, satu permintaan per 45 detik"))
     json.push(out, model_entry("openhands-deepseek-v41", "DeepSeek V4.1 Flash", "openhands", "openhands/deepseek-v4.1-flash", provider_base("openhands"), true, "Gratis dengan akun OpenHands"))
     json.push(out, model_entry("openhands-deepseek-v4", "DeepSeek V4 Flash", "openhands", "openhands/deepseek-v4-flash", provider_base("openhands"), true, "Gratis dengan akun OpenHands"))
     json.push(out, model_entry("opencode-grok", "Grok Code", "opencode", "grok-code", provider_base("opencode"), true, "Tier gratis OpenCode Zen, sering dibatasi"))
@@ -3702,7 +3714,7 @@ fn h_room_cancel(req: Request) -> Response {
                 }
             }
             for row in db.all(d, "agent_execution_queue") {
-                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued") {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued" || jstr(row, "status") == "claimed") {
                     json.set_str(row, "status", "cancelled")
                     json.set_int(row, "finished_at", time.now_ms())
                     db.update(d, "agent_execution_queue", jstr(row, "id"), row)
@@ -3939,6 +3951,18 @@ fn room_lease_tick() -> void {
             let mut stops: List<str> = []
             let mut rooms: List<str> = []
             for row in db.all(d, "agent_execution_queue") {
+                if jstr(row, "status") == "claimed" {
+                    // Reserved for a device that never came back.
+                    if now - jint(row, "created_at") > 60000 {
+                        json.set_str(row, "status", "interrupted")
+                        json.set_int(row, "finished_at", now)
+                        db.update(d, "agent_execution_queue", jstr(row, "id"), row)
+                        stops.push(jstr(row, "message_id"))
+                        rooms.push(jstr(row, "room_id"))
+                        changed = true
+                    }
+                    continue
+                }
                 if jstr(row, "status") != "running" { continue }
                 if jstr(row, "executor_mode") == "host" {
                     json.set_int(row, "heartbeat_at", now)
@@ -4346,7 +4370,7 @@ fn h_room_agent(req: Request) -> Response {
             if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa memicu agen") }
             let now = time.now_ms()
             for row in db.all(d, "agent_execution_queue") {
-                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued") {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued" || jstr(row, "status") == "claimed") {
                     // A row that has not started yet carries started_at = 0, so
                     // freshness has to fall back to created_at.
                     let mut stamp = jint(row, "started_at")
@@ -4374,6 +4398,7 @@ fn h_room_agent(req: Request) -> Response {
                 some(r) => { project = jstr(r, "project_id") },
                 none => return fail(404, "no_room", "Room tidak ditemukan")
             }
+            let want_device = jstr(b, "executor").trim() == "device"
             let entry = registry_find(pick)
             let label = if json.len(entry) > 0 { jstr(entry, "name") } else { model_for(agent_conf(load_conf(), agent)) }
             let is_free = jbool(entry, "is_free")
@@ -4388,7 +4413,7 @@ fn h_room_agent(req: Request) -> Response {
             json.set_bool(msg, "is_free_model", is_free)
             json.set_str(msg, "prompt", text)
             json.set_str(msg, "content", "")
-            json.set_str(msg, "thinking_log", "Dalam antrean")
+            json.set_str(msg, "thinking_log", if want_device { "Menunggu perangkat pemanggil" } else { "Dalam antrean" })
             json.set(msg, "tool_calls", json.list())
             json.set_str(msg, "status", "queued")
             json.set_int(msg, "created_at", room_next_ts(d, rid))
@@ -4398,7 +4423,7 @@ fn h_room_agent(req: Request) -> Response {
             json.set_str(q, "message_id", mid)
             json.set_str(q, "triggered_by", user)
             json.set_str(q, "model_id", if pick.len() > 0 { pick } else { "free-auto" })
-            json.set_str(q, "status", "queued")
+            json.set_str(q, "status", if want_device { "claimed" } else { "queued" })
             json.set_int(q, "created_at", time.now_ms())
             json.set_int(q, "started_at", 0)
             json.set_str(q, "executor_user", user)
@@ -4652,7 +4677,7 @@ fn h_room_claim(req: Request) -> Response {
             for row in db.all(d, "agent_execution_queue") {
                 if jstr(row, "room_id") != rid { continue }
                 let st = jstr(row, "status")
-                if st == "queued" && jstr(row, "message_id") == mid {
+                if (st == "queued" || st == "claimed") && jstr(row, "message_id") == mid {
                     qid = jstr(row, "id")
                     qrow = row
                 }
