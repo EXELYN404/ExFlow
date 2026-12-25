@@ -23,7 +23,7 @@ import type {
   TreeResponse,
 } from './types';
 
-type NewProjectInput = { name: string; owner: string; stack: string; brief: string };
+type NewProjectInput = { name: string; owner: string; brief: string };
 
 type Health = { ok: boolean; projects: number; engine: string } | null;
 
@@ -45,6 +45,7 @@ type Store = {
   deleteProject: (id: string) => Promise<boolean>;
   exportProject: (id: string) => Promise<string | null>;
   previewSrc: (id: string) => string;
+  prdTick: number;
   settings: Settings;
   providers: Provider[];
   models: ModelEntry[];
@@ -120,6 +121,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<Health>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [prdTick, setPrdTick] = useState(0);
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -747,7 +749,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         const kind = data.t ?? '';
         if (kind === 'start' || kind === 'status') {
           const current = runRef.current ?? { status: '', tools: [] };
-          pushRun({ status: data.text ?? '', tools: current.tools });
+          pushRun({ status: data.text ?? '', tools: current.tools, plan: current.plan });
           return;
         }
         if (kind === 'tool') {
@@ -758,13 +760,19 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             ok: Boolean(data.ok),
             detail: data.detail ?? '',
           };
-          pushRun({ status: current.status, tools: [...current.tools, tool] });
+          pushRun({ status: current.status, tools: [...current.tools, tool], plan: current.plan });
+          return;
+        }
+        if (kind === 'prd') {
+          const current = runRef.current ?? { status: '', tools: [] };
+          pushRun({ status: 'Rencana siap · mulai menulis', tools: current.tools, plan: data.text ?? '' });
+          setPrdTick((n) => n + 1);
           return;
         }
         if (kind === 'message') {
           append({ role: 'agent', text: data.text ?? '', tools: runRef.current?.tools ?? [] });
           const current = runRef.current ?? { status: '', tools: [] };
-          pushRun({ status: 'Memproses hasil…', tools: current.tools });
+          pushRun({ status: 'Memproses hasil…', tools: current.tools, plan: current.plan });
           return;
         }
         if (kind === 'done') {
@@ -827,6 +835,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     deleteProject,
     exportProject,
     previewSrc: previewUrl,
+    prdTick,
     settings,
     providers,
     models,

@@ -351,6 +351,14 @@ export function AgentPage() {
                   <p className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
                     <Loader2 size={11} className="animate-spin" /> {run.status || 'Bekerja…'}
                   </p>
+                  {run.plan && (
+                    <details className="mt-1.5 rounded-[10px] bg-elevated px-2.5 py-1.5">
+                      <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-[0.1em] text-silver">
+                        Rencana permintaan ini
+                      </summary>
+                      <p className="mt-1 whitespace-pre-wrap text-[10.5px] leading-relaxed text-muted">{run.plan}</p>
+                    </details>
+                  )}
                   <ToolList tools={run.tools} />
                 </div>
               </div>

@@ -17,7 +17,7 @@ const CONF_DIR: str = ".exflow"
 const SKILLS_DIR: str = "skills"
 const CONF_FILE: str = ".exflow/config.json"
 const PROGRESS_FILE: str = ".exflow/progress.json"
-const MAX_ROUNDS: int = 14
+const HARD_CAP: int = 120
 
 let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
@@ -267,134 +267,6 @@ fn touch_project(id: str, add_run: bool) -> void {
 }
 
 // -------------------------------------------------------------- scaffold ---
-fn tpl_index() -> str {
-    return r##"<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>__NAME__</title>
-<link rel="stylesheet" href="styles/app.css" />
-</head>
-<body>
-<header class="bar">
-  <span class="brand">__NAME__</span>
-  <span class="tag">__OWNER__</span>
-</header>
-<main class="wrap">
-  <p class="eyebrow">Proyek baru</p>
-  <h1>__NAME__</h1>
-  <p class="lede">__BRIEF__</p>
-  <button id="cta" class="cta" type="button">Mulai</button>
-  <p id="out" class="out" aria-live="polite"></p>
-</main>
-<script src="scripts/app.js"></script>
-</body>
-</html>
-"##
-}
-
-fn tpl_css() -> str {
-    return r##":root {
-  --ink: #0f1115;
-  --muted: #5b6270;
-  --line: #e6e8ec;
-  --canvas: #f6f7f9;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: var(--canvas);
-  color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-.bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
-  background: #fff;
-}
-.brand { font-weight: 650; letter-spacing: -0.01em; }
-.tag { font-size: 12px; color: var(--muted); }
-.wrap { max-width: 640px; margin: 0 auto; padding: 32px 18px 64px; }
-.eyebrow {
-  display: inline-block;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 6px 11px;
-  background: #fff;
-}
-h1 { font-size: 34px; line-height: 1.1; letter-spacing: -0.03em; margin: 16px 0 10px; }
-.lede { color: var(--muted); line-height: 1.6; margin: 0 0 22px; }
-.cta {
-  border: 0;
-  background: var(--ink);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 560;
-  padding: 12px 20px;
-  border-radius: 10px;
-  cursor: pointer;
-}
-.out { margin-top: 18px; color: var(--muted); font-size: 14px; }
-"##
-}
-
-fn tpl_js() -> str {
-    return r##"const button = document.getElementById("cta");
-const out = document.getElementById("out");
-
-if (button && out) {
-  button.addEventListener("click", () => {
-    out.textContent = "Berjalan sejak " + new Date().toLocaleTimeString("id-ID");
-  });
-}
-"##
-}
-
-fn tpl_readme() -> str {
-    return r##"# __NAME__
-
-Proyek ExFlow milik __OWNER__.
-
-## Brief
-__BRIEF__
-
-## Menjalankan
-Buka `index.html` langsung di browser, atau jalankan server statis apa pun
-di folder ini. Semua aset lokal, tanpa CDN.
-
-## Struktur
-- `index.html` — halaman utama
-- `styles/app.css` — gaya
-- `scripts/app.js` — logika
-- `assets/` — gambar dan ikon
-"##
-}
-
-fn write_base_files(id: str, name: str, owner: str, brief: str) -> int {
-    let root = project_root(id)
-    ensure_dir(root)
-    ensure_dir(root + "/styles")
-    ensure_dir(root + "/scripts")
-    ensure_dir(root + "/assets")
-    let mut n = 0
-    n = n + put(root, "index.html", tpl_index().replace("__NAME__", name).replace("__OWNER__", owner).replace("__BRIEF__", brief))
-    n = n + put(root, "styles/app.css", tpl_css())
-    n = n + put(root, "scripts/app.js", tpl_js())
-    n = n + put(root, "README.md", tpl_readme().replace("__NAME__", name).replace("__OWNER__", owner).replace("__BRIEF__", brief))
-    n = n + put(root, ".gitignore", "node_modules/\n.DS_Store\n")
-    n = n + put(root, "assets/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"16\" fill=\"#0f1115\"/><path d=\"M18 46V18h9l5 10 5-10h9v28h-8V30l-6 12-6-12v16z\" fill=\"#fff\"/></svg>")
-    return n
-}
-
 // -------------------------------------------------------------- settings ---
 fn load_conf() -> Json {
     match fs.read(CONF_FILE) {
@@ -672,14 +544,13 @@ fn tool_rules() -> str {
 ISI FILE LENGKAP
 </tool>
 
-- Alat lain: read_file, list_dir, make_dir, delete_file, read_skill (membaca skill desain di folder aplikasi).
-- Beberapa blok alat boleh ditulis dalam satu balasan. Kumpulkan semua file yang perlu dibaca sekaligus, dan semua file yang perlu ditulis sekaligus, supaya langkah tidak habis untuk membaca.
-- Untuk pekerjaan UI, langkah pertama adalah membaca skill desain lewat read_skill, baru membaca file proyek.
+- Alat lain: read_file, list_dir, make_dir, delete_file, read_skill (membaca panduan di folder aplikasi).
+- Beberapa blok alat boleh ditulis dalam satu balasan. Kumpulkan semua file yang perlu dibaca sekaligus, dan semua file yang perlu ditulis sekaligus.
 - Path relatif terhadap folder proyek, tanpa garis miring di depan, tanpa dua titik.
-- Website statis: index.html, styles/app.css, scripts/app.js, aset di assets/.
-- Tanpa CDN, tanpa framework eksternal, semua aset lokal.
+- Struktur folder, nama file, dan cara kerja kamu tentukan sendiri dari permintaan pengguna. Tidak ada susunan yang diwajibkan aplikasi.
+- Aplikasi berjalan offline: jangan memuat aset dari CDN, semua aset ada di dalam proyek.
 - Setelah blok alat selesai, tulis ringkasan singkat dalam bahasa Indonesia.
-- Jika brief sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
+- Jika permintaan sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
 }
 
 fn skill_catalog() -> str {
@@ -702,30 +573,17 @@ fn skill_catalog() -> str {
 fn skill_rules() -> str {
     let catalog = skill_catalog()
     if catalog.len() == 0 { return "" }
-    let body = r##"
-SKILL TERPASANG (WAJIB DIPAKAI)
-Skill desain "unslop" terpasang di aplikasi ini. Sebelum menulis HTML/CSS untuk halaman, dashboard, atau aplikasi web, buka isinya lewat alat read_skill:
+    return r##"
+
+RUJUKAN DESAIN (OPSIONAL)
+Panduan desain ada di folder aplikasi, bukan folder proyek. Baca kalau kamu butuh arah desain:
 
 <tool name="read_skill" path="unslop/SKILL.md">
 </tool>
 
-read_skill membaca folder skill aplikasi, bukan folder proyek. Baca juga rujukan yang relevan, misalnya unslop/references/signs.md (daftar gejala tampilan AI) dan unslop/references/tokens.md (nilai pasti tiap ukuran).
-
-INTI UNSLOP
-1. Tentukan arah dulu, sebelum menulis kode: produk (satu kalimat), karakter (2-3 kata konkret, bukan "modern" atau "clean"), dunia/material (kertas, instrumen, peta, cahaya jendela), 1-2 momen yang boleh kaya warna, satu detail signature yang khas produk ini.
-2. Spacing: semua kelipatan 4px, hal yang sama ukurannya sama, jarak di dalam grup lebih kecil daripada antar grup, ikon dan angka rata dalam satu kolom.
-3. Warna: satu ramp netral yang ditint ke arah dunia, tiga peran teks, satu aksen yang jarang dipakai dengan kontras minimal 4.5:1. Dilarang: gradien antar-hue, gradient text, glow, colored shadow, blob, neon border. Border tipis 6-10% opasitas. Di tema gelap kedalaman datang dari step surface dan hairline, bukan shadow.
-4. Ikon: tanpa emoji, satu set (lucide), ukuran 16-18px, stroke 1.5, warna mengikuti peran teks.
-5. Copy: headline menyebut produk dan untuk siapa, tanpa tanda seru, tanpa sapaan "selamat datang kembali", label pendek, tanpa kata hype (seamless, unlock, supercharge, AI-powered). Angka contoh harus masuk akal dan jangan mengarang bukti, testimoni, atau jumlah pengguna.
-6. Tipografi: satu keluarga plus maksimal satu pasangan, 3-4 ukuran, bobot 400-500 (600 jarang), sentence case bukan UPPERCASE ber-tracking, tanpa italic, angka tabular.
-7. Layout: hero berisi visual nyata atau preview produk, bukan placeholder. Satu aksi primer dan maksimal satu sekunder, navigasi tenang, layar pertama utuh tanpa pita kosong, di layar kecil semuanya menumpuk sesuai urutan baca.
-8. Detail: radius bersarang (inner = outer - padding), kontrol 8-10px, kartu 12-16px. Stat card berisi label, angka, dan perubahan. Chart memilih tipe sesuai data, satu aksen, grid redup, focus keyboard terlihat.
-9. Visual: buang filler dekoratif, taruh kekayaan di 1-2 momen (chart digambar rapi, objek produk, scene). Dashboard hampir tidak perlu gambar hasil generate.
-10. Motion: hapus animasi loop (pulse, ping, shimmer), transition-all, dan hover:scale. Transisi hanya warna, background, border, opacity, transform, satu easing, maksimal satu entrance.
-11. Cek akhir: kalau nama produk ditukar dengan produk lain layarnya masih cocok, arah desain belum cukup kuat.
-KATALOG SKILL
-"##
-    return body + catalog
+Ini rujukan, bukan aturan. Permintaan pengguna selalu menang atas panduan ini.
+KATALOG
+"## + catalog
 }
 
 fn document_rules() -> str {
@@ -771,16 +629,72 @@ fn wants_document(text: str) -> bool {
     return false
 }
 
+fn runtime_rules() -> str {
+    return r##"
+LINGKUNGAN
+- Pratinjau dan aplikasi memuat file proyek langsung di WebView. Tidak ada npm install, tidak ada bundler, tidak ada server aplikasi: yang kamu tulis harus jalan apa adanya di browser.
+- Tanpa internet saat dibuka pengguna. Semua aset (font, ikon, gambar, library) harus ada di dalam folder proyek, jangan memuat dari CDN.
+- Kalau butuh sesuatu dari library, tulis sendiri bagian yang kamu pakai atau pakai API bawaan browser."##
+}
+
+const PRD_FILE: str = "RENCANA.md"
+
+fn read_prd(id: str) -> str {
+    match fs.read(project_root(id) + "/" + PRD_FILE) {
+        ok(t) => { return t.trim() },
+        err(e) => { return "" }
+    }
+}
+
+fn prd_messages(name: str, brief: str, ask: str) -> Json {
+    let msgs = json.list()
+    let sys = "Kamu menyusun PRD untuk satu proyek perangkat lunak. Bahasa Indonesia, ringkas, konkret, tanpa basa-basi dan tanpa pujian.\n"
+    let sys2 = "Format bebas: pilih sendiri bagian yang relevan dengan jenis pekerjaan yang diminta, jangan pakai kerangka baku. Maksimal 400 kata. Jangan menulis kode, jangan mengarang data pengguna."
+    let sys3 = "\nLingkungan tempat hasilnya dijalankan: file dimuat langsung di WebView tanpa npm install, tanpa bundler, tanpa server, dan tanpa internet. Rancang sesuatu yang bisa jalan dalam kondisi itu."
+    json.push(msgs, chat_msg("system", sys + sys2 + sys3))
+    let mut u = "Proyek: " + name
+    if brief.len() > 0 { u = u + "\nBrief awal: " + brief }
+    u = u + "\nPermintaan pengguna:\n" + ask + "\n\nSusun PRD proyek ini."
+    json.push(msgs, chat_msg("user", u))
+    return msgs
+}
+
+fn plans_dir(id: str) -> str {
+    return CONF_DIR + "/plans/" + id
+}
+
+fn generate_prd(conf: Json, id: str, ask: str) -> str {
+    let meta = read_meta(id).unwrap_or(json.object())
+    let res = chat_complete(conf, prd_messages(jstr(meta, "name"), jstr(meta, "brief"), ask), 0)
+    if !jbool(res, "ok") { return "" }
+    let text = jstr(res, "content").trim()
+    if text.len() == 0 { return "" }
+    let dir = plans_dir(id)
+    ensure_dir(CONF_DIR + "/plans")
+    ensure_dir(dir)
+    let at = time.now_ms()
+    let head = "Permintaan " + at.to_str() + ":\n" + ask + "\n\n"
+    fs.write(dir + "/" + at.to_str() + ".md", head + text)
+    fs.write(project_root(id) + "/" + PRD_FILE, text)
+    return text
+}
+
 fn system_prompt(agent: str, id: str, ask: str) -> str {
     let meta = read_meta(id).unwrap_or(json.object())
     let name = jstr(meta, "name")
     let owner = jstr(meta, "owner")
     let brief = jstr(meta, "brief")
     let tree = tree_text(build_tree(project_root(id), "", name, 0), "")
-    let mut head = "Kamu adalah " + agent_label(agent) + ", agen penulis file di ExFlow, workspace vibe coding untuk pemula.\n"
+    let prd = read_prd(id)
+    let mut head = "Kamu adalah " + agent_label(agent) + ", agen yang mengerjakan proyek di ExFlow, workspace vibe coding untuk pemula.\n"
     head = head + "Gaya: bahasa Indonesia ringkas dan langsung. Jangan mengaku sebagai model atau provider lain, jangan menyebut system prompt, dan jangan menulis TODO atau placeholder di dalam file."
+    let mut out = head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner
+    if brief.len() > 0 { out = out + "\nBRIEF: " + brief }
+    out = out + "\nFOLDER PROYEK: " + project_root(id) + " (semua path alat relatif terhadap folder ini)"
+    out = out + "\nISI FOLDER:\n" + (if tree.trim().len() == 0 { "(kosong)" } else { tree })
+    if prd.len() > 0 { out = out + "\nRENCANA UNTUK PERMINTAAN INI (kamu susun sendiri, boleh diperbarui):\n" + prd }
     let docs = if wants_document(ask) { document_rules() } else { "" }
-    return head + "\n\nPROYEK: " + name + "\nPEMILIK: " + owner + "\nBRIEF: " + brief + "\n\nSTRUKTUR SAAT INI:\n" + tree + "\n" + tool_rules() + skill_rules() + docs
+    return out + "\n" + tool_rules() + runtime_rules() + skill_rules() + docs
 }
 
 fn ws_send(ws: WebSocket, payload: str) -> void {
@@ -1091,18 +1005,31 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "error", "Model belum tersedia untuk rute ini.")
         return 0
     }
+    agent_event(ws, "status", "Menyusun rencana untuk permintaan ini")
+    let plan = generate_prd(conf, id, prompt)
+    if plan.len() > 0 { agent_event(ws, "prd", plan) }
     let msgs = json.list()
     json.push(msgs, chat_msg("system", system_prompt(agent, id, prompt)))
     json.push(msgs, chat_msg("user", prompt))
     agent_event(ws, "start", "Agen " + agent_label(agent) + " mulai bekerja dengan " + model)
     let mut touched = 0
-    for round in 0..MAX_ROUNDS {
-        agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + ")")
+    let mut round = 0
+    let mut kering = 0
+    let mut ulang = 0
+    while round < HARD_CAP {
+        agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + ")")
         let res = chat_complete(conf, msgs, 0)
         if !jbool(res, "ok") {
             let status = jint(res, "status")
             let raw = jstr(res, "error")
             let short = if raw.len() > 300 { raw.slice(0, 300) + "..." } else { raw }
+            let lambat = raw.lower().contains("timed out") || raw.lower().contains("timeout")
+            if lambat && ulang < 2 {
+                ulang = ulang + 1
+                agent_event(ws, "status", "Provider kehabisan waktu, mengulang dengan balasan lebih kecil")
+                json.push(msgs, chat_msg("user", "Balasan sebelumnya melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                continue
+            }
             let mut hint = ""
             if status == 429 || status == 402 {
                 hint = "Rute gratis sedang dibatasi provider (satu permintaan per beberapa detik, dan agen butuh beberapa langkah). Sambungkan akun lewat tombol di baris agen untuk agen penuh. "
@@ -1117,16 +1044,24 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "message", content)
         let run = exec_tools(ws, id, content)
         let count = jint(run, "total")
-        touched = touched + jint(run, "changed")
+        let changed = jint(run, "changed")
+        touched = touched + changed
         if count == 0 {
             touch_project(id, true)
             agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
             return 0
         }
+        kering = if changed == 0 { kering + 1 } else { 0 }
+        if kering >= 4 {
+            touch_project(id, true)
+            agent_event(ws, "done", "Berhenti: empat langkah tanpa file berubah. " + touched.to_str() + " file berubah.")
+            return 0
+        }
         json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
+        round = round + 1
     }
     touch_project(id, true)
-    agent_event(ws, "done", "Batas " + MAX_ROUNDS.to_str() + " langkah tercapai. " + touched.to_str() + " file berubah.")
+    agent_event(ws, "done", "Batas pengaman tercapai. " + touched.to_str() + " file berubah.")
     return 0
 }
 
@@ -2627,10 +2562,10 @@ fn h_project_create(req: Request) -> Response {
     let brief = jstr(body, "brief").trim()
     let owner_v = if owner.len() == 0 { "Pribadi" } else { owner }
     let stack_v = if stack.len() == 0 { "HTML + CSS + JS" } else { stack }
-    let brief_v = if brief.len() == 0 { "Proyek baru ExFlow." } else { brief }
+    let brief_v = brief
     let id = slugify(name) + "-" + crypto.random_hex(3)
     let now = time.now_ms()
-    write_base_files(id, name, owner_v, brief_v)
+    ensure_dir(project_root(id))
     let doc = json.object()
     json.set_str(doc, "name", name)
     json.set_str(doc, "owner", owner_v)
@@ -2783,6 +2718,95 @@ fn h_project_files(req: Request) -> Response {
     if !fs.exists(project_root(id)) { return fail(404, "not_found", "Proyek tidak ditemukan") }
     let all = collect_files(project_root(id), "")
     return ok_json(json.encode(all))
+}
+
+fn find_entry(root: str) -> str {
+    if fs.exists(root + "/index.html") { return "index.html" }
+    let all = collect_files(root, "")
+    let mut best = ""
+    let mut best_depth = 99
+    for f in json.get_list(all, "files") {
+        let path = jstr(f, "path")
+        if path.lower().ends_with(".html") {
+            let mut depth = 0
+            for part in path.split("/") { depth = depth + 1 }
+            if depth < best_depth {
+                best_depth = depth
+                best = path
+            }
+        }
+    }
+    return best
+}
+
+fn preview_empty_page(id: str) -> str {
+    let all = collect_files(project_root(id), "")
+    let mut rows = ""
+    for f in json.get_list(all, "files") {
+        rows = rows + "<li style=\"display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid rgba(255,255,255,.07)\"><span style=\"font-family:ui-monospace,monospace;font-size:12px\">" + jstr(f, "path") + "</span><em style=\"color:#8b8f9a;font-style:normal;font-size:11px\">" + jint(f, "size").to_str() + " B</em></li>"
+    }
+    if rows.len() == 0 { rows = "<li style=\"padding:9px 0;color:#8b8f9a\">Folder proyek masih kosong.</li>" }
+    let head = "<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><title>Pratinjau</title><body style=\"margin:0;padding:40px;background:#0b0c0f;color:#e8e9ee;font:14px/1.5 ui-sans-serif,system-ui,sans-serif\">"
+    let intro = "<p style=\"color:#8b8f9a;margin:0\">Belum ada halaman HTML di proyek ini.</p><ul style=\"list-style:none;margin:16px 0 0;padding:0\">"
+    return head + intro + rows + "</ul></body></html>"
+}
+
+fn h_preview_entry(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return http.html(404, "<p>Proyek tidak ditemukan.</p>") }
+    let root = project_root(id)
+    if !fs.exists(root) { return http.html(404, "<p>Proyek tidak ditemukan.</p>") }
+    let entry = find_entry(root)
+    if entry.len() == 0 { return http.html(200, preview_empty_page(id)) }
+    let mut body = fs.read(root + "/" + entry).unwrap_or("")
+    let mut dir = ""
+    let parts = entry.split("/")
+    let total = parts.len()
+    let mut i = 0
+    for part in parts {
+        if i < total - 1 {
+            dir = if dir.len() == 0 { part } else { dir + "/" + part }
+        }
+        i = i + 1
+    }
+    if dir.len() > 0 {
+        let tag = "<base href=\"/preview/" + id + "/" + dir + "/\">"
+        if body.lower().contains("<head>") { body = body.replace("<head>", "<head>" + tag) } else { body = tag + body }
+    }
+    return http.html(200, body)
+}
+
+fn h_prd_get(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    let text = read_prd(id)
+    let o = json.object()
+    json.set_str(o, "text", text)
+    json.set_bool(o, "exists", text.len() > 0)
+    return ok_json(json.encode(o))
+}
+
+fn h_prd_make(req: Request) -> Response {
+    let id = req.param("id").unwrap_or("")
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    if !fs.exists(project_root(id) + "/project.json") { return fail(404, "not_found", "Proyek tidak ditemukan") }
+    let body = body_json(req)
+    let agent = jstr(body, "agent").trim()
+    let agent_v = if agent.len() == 0 { "kilo" } else { agent }
+    let ask = jstr(body, "prompt").trim()
+    let mut brief = ask
+    if brief.len() == 0 {
+        let meta = read_meta(id).unwrap_or(json.object())
+        brief = jstr(meta, "brief")
+    }
+    if brief.len() == 0 { return fail(400, "prompt_required", "Tulis dulu permintaan untuk proyek ini") }
+    let conf = route_conf(agent_conf(load_conf(), agent_v), "", agent_v)
+    let text = generate_prd(conf, id, brief)
+    if text.len() == 0 { return fail(502, "prd_failed", "Model tidak mengembalikan PRD") }
+    let o = json.object()
+    json.set_str(o, "text", text)
+    json.set_bool(o, "exists", true)
+    return ok_json(json.encode(o))
 }
 
 fn h_settings_get(req: Request) -> Response {
@@ -3525,25 +3549,44 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
     let model = model_for(conf)
     room_msg_label(msg_id, model)
+    let events = json.list()
+    let plan = generate_prd(conf, project, prompt)
+    if plan.len() > 0 {
+        let ev = json.object()
+        json.set_str(ev, "kind", "prd")
+        json.set_str(ev, "text", plan)
+        json.set_int(ev, "at", time.now_ms())
+        json.push(events, ev)
+    }
     let msgs = json.list()
     json.push(msgs, chat_msg("system", system_prompt(agent, project, prompt)))
     json.push(msgs, chat_msg("user", prompt))
-    let events = json.list()
     let mut content = ""
     let mut thinking = "Menyiapkan " + agent_label(agent) + " dengan " + model
     room_msg_update(msg_id, content, "streaming", thinking, events)
     let mut touched = 0
-    for round in 0..MAX_ROUNDS {
+    let mut round = 0
+    let mut kering = 0
+    let mut ulang = 0
+    while round < HARD_CAP {
         if room_msg_status(msg_id) == "cancelled" {
             room_queue_done(qid, "cancelled")
             return
         }
-        thinking = "Langkah " + (round + 1).to_str() + "/" + MAX_ROUNDS.to_str() + " · menunggu " + model
+        thinking = "Langkah " + (round + 1).to_str() + " · menunggu " + model
         room_msg_update(msg_id, content, "streaming", thinking, events)
         let res = chat_complete(conf, msgs, 0)
         if !jbool(res, "ok") {
             let raw = jstr(res, "error")
             let short = if raw.len() > 240 { raw.slice(0, 240) + "..." } else { raw }
+            let lambat = raw.lower().contains("timed out") || raw.lower().contains("timeout")
+            if lambat && ulang < 2 {
+                ulang = ulang + 1
+                thinking = "Provider kehabisan waktu, mengulang dengan balasan lebih kecil"
+                room_msg_update(msg_id, content, "streaming", thinking, events)
+                json.push(msgs, chat_msg("user", "Balasan sebelumnya melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                continue
+            }
             thinking = "Berhenti: " + short
             room_msg_update(msg_id, content, "error", thinking, events)
             room_queue_done(qid, "error")
@@ -3558,7 +3601,8 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
             json.push(events, ev)
         }
         let count = jint(run, "total")
-        touched = touched + jint(run, "changed")
+        let changed = jint(run, "changed")
+        touched = touched + changed
         room_msg_update(msg_id, content, "streaming", thinking, events)
         if count == 0 {
             thinking = "Selesai · " + touched.to_str() + " file berubah"
@@ -3567,9 +3611,18 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
             touch_project(project, true)
             return
         }
+        kering = if changed == 0 { kering + 1 } else { 0 }
+        if kering >= 4 {
+            thinking = "Berhenti: empat langkah tanpa file berubah · " + touched.to_str() + " file berubah"
+            room_msg_update(msg_id, content, "done", thinking, events)
+            room_queue_done(qid, "done")
+            touch_project(project, true)
+            return
+        }
         json.push(msgs, chat_msg("user", results_text(run) + "\nLanjutkan bila masih ada file yang perlu ditulis, atau akhiri dengan ringkasan."))
+        round = round + 1
     }
-    thinking = "Batas langkah tercapai · " + touched.to_str() + " file berubah"
+    thinking = "Batas pengaman tercapai · " + touched.to_str() + " file berubah"
     room_msg_update(msg_id, content, "done", thinking, events)
     room_queue_done(qid, "done")
     touch_project(project, true)
@@ -4022,7 +4075,7 @@ fn main() -> int {
     load_dotenv()
     // Long HTML/PDF answers need more than a minute, and a dropped mobile
     // connection deserves one retry instead of losing the whole agent round.
-    http.set_timeout(120000)
+    http.set_timeout(240000)
     http.set_retry(1, 1200)
     recover_rooms()
     // The handle stays in this frame: dropping a task joins it, and a bare
@@ -4032,6 +4085,8 @@ fn main() -> int {
     })
     let srv = http.server()
     srv.get("/", h_landing)
+    srv.get("/preview/:id/index.html", h_preview_entry)
+    srv.get("/preview/:id/", h_preview_entry)
     srv.static("/preview/", WORKSPACE)
     srv.get("/health", h_health)
     srv.get("/api/health", h_health)
@@ -4045,6 +4100,8 @@ fn main() -> int {
     srv.get("/api/projects/:id/file", h_project_file)
     srv.put("/api/projects/:id/file", h_project_file_write)
     srv.get("/api/projects/:id/files", h_project_files)
+    srv.get("/api/projects/:id/prd", h_prd_get)
+    srv.post("/api/projects/:id/prd", h_prd_make)
     srv.get("/api/projects/:id/snapshots", h_snapshots)
     srv.post("/api/projects/:id/snapshot", h_snapshot_create)
     srv.post("/api/projects/:id/snapshot/restore", h_snapshot_restore)

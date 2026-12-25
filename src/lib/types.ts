@@ -152,4 +152,5 @@ export type ResearchReply = {
 export type RunState = {
   status: string;
   tools: ToolEvent[];
+  plan?: string;
 };

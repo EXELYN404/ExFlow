@@ -34,7 +34,7 @@ type Member = {
   preferred_model?: string;
 };
 
-type ToolCall = { name: string; path: string; ok: boolean; detail?: string };
+type ToolCall = { kind?: string; name: string; path: string; ok: boolean; detail?: string; text?: string };
 
 type RoomMessage = {
   id: string;
@@ -98,7 +98,8 @@ const timeOf = (ms: number) =>
 function AgentBubble({ message }: { message: RoomMessage }) {
   const [open, setOpen] = useState(false);
   const documents = parseDocuments(message.content ?? '');
-  const tools = message.tool_calls ?? [];
+  const tools = (message.tool_calls ?? []).filter((tool) => Boolean(tool.name));
+  const plan = (message.tool_calls ?? []).find((tool) => tool.kind === 'prd')?.text ?? '';
   const busy = message.status === 'streaming' || message.status === 'queued';
 
   return (
@@ -169,6 +170,15 @@ function AgentBubble({ message }: { message: RoomMessage }) {
                 </p>
               )}
             </div>
+          )}
+
+          {plan && (
+            <details className="mt-2 border-t border-hairline pt-1.5">
+              <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-[0.1em] text-silver">
+                Rencana permintaan ini
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap text-[10.5px] leading-relaxed text-muted">{plan}</p>
+            </details>
           )}
 
           {tools.length > 0 && (
