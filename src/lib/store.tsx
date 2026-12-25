@@ -47,7 +47,6 @@ type Store = {
   deleteProject: (id: string) => Promise<boolean>;
   exportProject: (id: string) => Promise<string | null>;
   previewSrc: (id: string) => string;
-  prdTick: number;
   settings: Settings;
   providers: Provider[];
   models: ModelEntry[];
@@ -124,7 +123,6 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<Health>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [prdTick, setPrdTick] = useState(0);
   const [tree, setTree] = useState<TreeNode | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -813,7 +811,6 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         if (kind === 'prd') {
           const current = runRef.current ?? { status: '', tools: [] };
           pushRun({ status: 'Rencana siap · mulai menulis', tools: current.tools, plan: data.text ?? '', live: current.live });
-          setPrdTick((n) => n + 1);
           return;
         }
         if (kind === 'message') {
@@ -882,7 +879,6 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     deleteProject,
     exportProject,
     previewSrc: previewUrl,
-    prdTick,
     settings,
     providers,
     models,

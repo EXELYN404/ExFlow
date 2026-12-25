@@ -10,8 +10,6 @@ import {
   Loader2,
   Plus,
   RotateCcw,
-  ScrollText,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -96,7 +94,6 @@ export function ProjekPage() {
     deleteProject,
     exportProject,
     notify,
-    prdTick,
   } = useExFlow();
 
   const [filter, setFilter] = useState<'active' | 'done'>('active');
@@ -105,47 +102,12 @@ export function ProjekPage() {
   const [busy, setBusy] = useState<'export' | 'create' | 'delete' | null>(null);
   const [file, setFile] = useState<FileResponse | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
-  const [prd, setPrd] = useState<{ exists: boolean; text: string } | null>(null);
-  const [prdBusy, setPrdBusy] = useState(false);
-  const [prdOpen, setPrdOpen] = useState(false);
 
   const list = filter === 'active' ? active : done;
 
   useEffect(() => {
     setFile(null);
-    setPrd(null);
-    setPrdOpen(false);
-    if (!selected?.id) return;
-    let alive = true;
-    api
-      .get<{ exists: boolean; text: string }>(`/projects/${selected.id}/prd`)
-      .then((res) => {
-        if (alive) setPrd(res);
-      })
-      .catch(() => {
-        if (alive) setPrd({ exists: false, text: '' });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selected?.id, prdTick]);
-
-  const makePrd = async () => {
-    if (!selected) return;
-    setPrdBusy(true);
-    try {
-      const res = await api.post<{ exists: boolean; text: string }>(`/projects/${selected.id}/prd`, {
-        prompt: selected.brief ?? '',
-      });
-      setPrd(res);
-      setPrdOpen(true);
-      notify('Rencana dibuat');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Gagal menyusun rencana');
-    } finally {
-      setPrdBusy(false);
-    }
-  };
+  }, [selected?.id]);
 
   const totals = useMemo(
     () => ({
@@ -346,46 +308,6 @@ export function ProjekPage() {
               {selected.brief}
             </p>
           )}
-
-          <div className="rounded-[12px] bg-elevated px-3 py-2.5">
-            <div className="flex items-center gap-1.5">
-              <ScrollText size={11} className="text-muted" />
-              <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-silver">Rencana terakhir</span>
-              <button
-                type="button"
-                onClick={() => void makePrd()}
-                disabled={prdBusy}
-                className="ml-auto flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-ink transition active:scale-95 disabled:opacity-50"
-              >
-                {prdBusy ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
-                {prd?.exists ? 'Susun ulang' : 'Susun rencana'}
-              </button>
-            </div>
-            {prd?.exists ? (
-              <>
-                <p
-                  className={`mt-1.5 whitespace-pre-wrap text-[11.5px] leading-relaxed text-muted ${
-                    prdOpen ? '' : 'line-clamp-[9]'
-                  }`}
-                >
-                  {prd.text}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setPrdOpen((prev) => !prev)}
-                  className="mt-1 text-[10px] font-medium text-silver transition hover:text-ink"
-                >
-                  {prdOpen ? 'Ringkas' : 'Baca semua'}
-                </button>
-              </>
-            ) : (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-silver">
-                {prdBusy
-                  ? 'Menyusun rencana dari permintaan ini.'
-                  : 'Belum ada rencana. Setiap permintaan yang kamu kirim menyusun rencananya sendiri.'}
-              </p>
-            )}
-          </div>
 
           <div className="flex items-center justify-between px-0.5">
             <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-silver">File</p>
