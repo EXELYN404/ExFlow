@@ -16,6 +16,14 @@ NIM_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 RESEARCH_DAILY_LIMIT = "20"
 AGENT_DAILY_LIMIT = "40"
 
+# Telegram admin bot secrets (never commit):
+#   wrangler secret put TELEGRAM_BOT_TOKEN
+#   wrangler secret put TELEGRAM_ADMIN_CHAT     # comma separated chat ids
+#   wrangler secret put TELEGRAM_ADMIN_PIN      # PIN for destructive commands
+#   wrangler secret put TELEGRAM_WEBHOOK_SECRET # same value passed to setWebhook
+#   wrangler secret put GITHUB_ADMIN_TOKEN      # repo contents + workflows write
+# Apply schema: wrangler d1 execute exflow-license --remote --file=migrations/0002_admin.sql
+
 # Secrets (never commit): wrangler secret put EXFLOW_ADMIN_SECRET
 #                              wrangler secret put SESSION_SECRET
 # Free pool — set at least one, the worker falls back down the list:

@@ -149,6 +149,12 @@ export type ResearchReply = {
   sources: Source[];
 };
 
+export type AppNotice = {
+  maintenance: boolean;
+  notice: string;
+  notes: string;
+};
+
 export type RunState = {
   status: string;
   tools: ToolEvent[];

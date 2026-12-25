@@ -58,3 +58,17 @@ export async function sessionValid(token: string): Promise<boolean> {
     return false;
   }
 }
+
+/** Operator flags from the license worker: maintenance switch and in-app announcement. */
+export async function fetchNotice(): Promise<{ maintenance: boolean; notice: string; notes: string }> {
+  const empty = { maintenance: false, notice: '', notes: '' };
+  if (!licenseServerUrl) return empty;
+  try {
+    const res = await fetch(`${licenseServerUrl}/api/app/notice`);
+    if (!res.ok) return empty;
+    const data = (await res.json()) as { maintenance?: boolean; notice?: string; notes?: string };
+    return { maintenance: Boolean(data.maintenance), notice: data.notice ?? '', notes: data.notes ?? '' };
+  } catch {
+    return empty;
+  }
+}

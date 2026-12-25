@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { agentSocketUrl, researchSocketUrl, api, openExternal, previewUrl, saveExport } from './api';
 import { createZip } from './zip';
 import { licenseToken } from '../components/LicenseGate';
+import { fetchNotice } from './license';
 import type {
   AgentConnection,
   AgentId,
@@ -13,6 +14,7 @@ import type {
   ModelGroup,
   Project,
   ProjectFile,
+  AppNotice,
   Provider,
   ResearchReply,
   RunState,
@@ -82,6 +84,7 @@ type Store = {
   clearChat: () => void;
   toast: string | null;
   notify: (message: string) => void;
+  notice: AppNotice;
   progress: string[];
   completeModule: (id: string) => Promise<void>;
 };
@@ -146,6 +149,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [run, setRun] = useState<RunState | null>(null);
+  const [notice, setNotice] = useState<AppNotice>({ maintenance: false, notice: '', notes: '' });
   const [streaming, setStreaming] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [progress, setProgress] = useState<string[]>([]);
@@ -159,6 +163,21 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void fetchNotice().then((next) => {
+        if (alive) setNotice(next);
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 5 * 60 * 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   const pushRun = useCallback((next: RunState | null) => {
@@ -620,6 +639,11 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         notify('Agent masih bekerja');
         return;
       }
+      if (notice.maintenance) {
+        append({ role: 'system', text: notice.notice || 'Aplikasi sedang dalam perawatan. Coba lagi beberapa saat lagi.' });
+        notify('Mode perawatan aktif');
+        return;
+      }
       if (mode === 'exelyn') {
         const history = messages
           .filter((item) => item.role === 'user' || item.role === 'agent')
@@ -895,6 +919,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
     clearChat,
     toast,
     notify,
+    notice,
     progress,
     completeModule,
   };

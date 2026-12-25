@@ -78,7 +78,7 @@ function TabBar({
 
 function Shell() {
   const [active, setActive] = useState(() => Boolean(licenseToken()));
-  const { active: activeProjects, selected, toast, projects, health } = useExFlow();
+  const { active: activeProjects, selected, toast, projects, health, notice } = useExFlow();
   const [tab, setTab] = useState<Tab>(() => {
     const query = new URLSearchParams(window.location.search).get('tab');
     return query === 'proyek' || query === 'agent' || query === 'ruang' ? query : 'kelas';
@@ -158,6 +158,19 @@ function Shell() {
           </button>
         </div>
       </header>
+
+      {notice.notice && (
+        <div className="flex shrink-0 items-start gap-2 border-b border-hairline bg-elevated px-4 py-2">
+          <span className="mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full bg-ink" />
+          <p className="text-[10.5px] leading-relaxed text-muted">{notice.notice}</p>
+        </div>
+      )}
+
+      {notice.maintenance && (
+        <div className="shrink-0 border-b border-hairline bg-elevated px-4 py-1.5 text-[10.5px] text-warn">
+          Mode perawatan aktif. Agen baru bisa dijalankan setelah perawatan selesai.
+        </div>
+      )}
 
       {health && !health.ok && (
         <div className="shrink-0 border-b border-hairline bg-elevated px-4 py-1.5 text-[10.5px] text-danger">

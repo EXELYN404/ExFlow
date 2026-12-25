@@ -5,6 +5,8 @@
  * Vars:    NIM_ENDPOINT, NIM_MODEL, RESEARCH_DAILY_LIMIT
  */
 
+import { appNotice, handleTelegram } from './telegram.js';
+
 const CODE_ALPHABET = '0123456789ABCDEF';
 
 const CORS = {
@@ -228,6 +230,9 @@ async function activate(request, env) {
 
   const row = await env.DB.prepare('SELECT * FROM licenses WHERE code = ?').bind(code).first();
   if (!row) return json({ ok: false, error: 'unknown', message: 'Kode lisensi tidak dikenal' }, 404);
+  if (row.expires_at && Number(row.expires_at) < Date.now()) {
+    return json({ ok: false, error: 'expired', message: 'Masa aktif lisensi sudah habis' }, 403);
+  }
 
   if (row.status === 'ACTIVE' && row.device_id && row.device_id !== deviceId) {
     return json({ ok: false, error: 'device_mismatch', message: 'Kode lisensi sudah aktif di perangkat lain' }, 409);
@@ -521,13 +526,25 @@ export default {
     }
     if (pathname === '/api/license/check' && request.method === 'GET') {
       const session = await verifySession(url.searchParams.get('token'), env.SESSION_SECRET);
-      return session ? json({ ok: true, valid: true, code: session.code, name: session.name }) : json({ ok: false, valid: false }, 401);
+      if (!session) return json({ ok: false, valid: false }, 401);
+      const row = await env.DB.prepare('SELECT status, expires_at FROM licenses WHERE code = ?').bind(session.code).first();
+      if (!row || row.status !== 'ACTIVE') return json({ ok: false, valid: false, reason: 'revoked' }, 401);
+      if (row.expires_at && Number(row.expires_at) < Date.now()) {
+        return json({ ok: false, valid: false, reason: 'expired' }, 401);
+      }
+      return json({ ok: true, valid: true, code: session.code, name: session.name, expires_at: row.expires_at ?? null });
     }
     if (pathname === '/api/research' && request.method === 'POST') {
       return research(request, env);
     }
     if (pathname === '/api/agent/proxy' && request.method === 'POST') {
       return agentProxy(request, env);
+    }
+    if (pathname === '/api/app/notice' && request.method === 'GET') {
+      return appNotice(env);
+    }
+    if (pathname === '/api/telegram/webhook' && request.method === 'POST') {
+      return handleTelegram(request, env);
     }
     if (pathname === '/api/publish' && request.method === 'POST') {
       return publish(request, env);
