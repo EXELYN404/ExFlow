@@ -5,7 +5,7 @@
  * Vars:    NIM_ENDPOINT, NIM_MODEL, RESEARCH_DAILY_LIMIT
  */
 
-import { appNotice, handleTelegram } from './telegram.js';
+import { appNotice, botIdentity, handleTelegram } from './telegram.js';
 
 const CODE_ALPHABET = '0123456789ABCDEF';
 
@@ -542,6 +542,9 @@ export default {
     }
     if (pathname === '/api/app/notice' && request.method === 'GET') {
       return appNotice(env);
+    }
+    if (pathname === '/api/bot/whoami' && request.method === 'GET') {
+      return botIdentity(request, env);
     }
     if (pathname === '/api/telegram/webhook' && request.method === 'POST') {
       return handleTelegram(request, env);

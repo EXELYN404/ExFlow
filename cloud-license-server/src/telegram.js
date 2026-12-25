@@ -32,7 +32,9 @@ async function tg(env, method, payload) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return res.json().catch(() => ({ ok: false }));
+  const data = await res.json().catch(() => ({ ok: false }));
+  if (!data.ok) console.warn(`telegram ${method} gagal: ${data.error_code ?? '?'} ${data.description ?? ''}`);
+  return data;
 }
 
 const send = (env, chatId, html, keyboard) =>
@@ -96,7 +98,7 @@ const ANNOUNCEMENTS = {
   quota: 'Kuota AI hari ini hampir habis. Kuota kembali normal besok pagi.',
 };
 
-const nav = (label = 'Menu utama') => [{ text: `◀ ${label}`, callback_data: 'm' }];
+const nav = (label = 'Menu utama') => [[{ text: `◀ ${label}`, callback_data: 'm' }]];
 
 /* ---------------------------------------------------------------- screens */
 
@@ -479,6 +481,9 @@ async function bumpFile(env, path, update, message) {
   const head = await fetch(`${base}?ref=master`, { headers: ghHeaders(env) });
   if (!head.ok) return { ok: false, message: `Gagal membaca ${path} (${head.status})` };
   const meta = await head.json();
+  if (typeof meta.content !== 'string' || !meta.content) {
+    return { ok: false, message: `Isi ${path} tidak terbaca dari GitHub` };
+  }
   const content = atob(meta.content.replace(/\n/g, ''));
   const next = update(content);
   if (next === content) return { ok: true, changed: false };
@@ -743,6 +748,18 @@ export async function handleTelegram(request, env) {
   }
 
   return screenFor('m').then(() => new Response('ok'));
+}
+
+/** Guarded health check: which bot token the worker actually holds. */
+export async function botIdentity(request, env) {
+  if (!env.TELEGRAM_WEBHOOK_SECRET || request.headers.get('x-telegram-bot-api-secret-token') !== env.TELEGRAM_WEBHOOK_SECRET) {
+    return new Response(JSON.stringify({ ok: false }), { status: 403, headers: { 'content-type': 'application/json' } });
+  }
+  const data = await fetch(`${API(env)}/getMe`).then((res) => res.json()).catch(() => ({}));
+  return new Response(
+    JSON.stringify({ ok: Boolean(data?.ok), username: data?.result?.username ?? '', id: data?.result?.id ?? 0 }),
+    { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
+  );
 }
 
 /** Public flags the app reads on startup. */
