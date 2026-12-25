@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Download, Loader2, ShieldCheck } from 'lucide-react';
 import { BrandMark } from './Logos';
+import { openExternal } from '../lib/api';
 import {
   canSelfUpdate,
   downloadApk,
@@ -51,7 +52,7 @@ export function UpdateDialog({
 
   const start = async () => {
     if (!canSelfUpdate()) {
-      if (info.url) window.open(info.url, '_blank', 'noopener');
+      if (info.url) void openExternal(info.url);
       return;
     }
     setStage('downloading');
@@ -254,6 +255,15 @@ export function UpdateDialog({
               >
                 Coba lagi
               </button>
+              {info.url && (
+                <button
+                  type="button"
+                  onClick={() => void openExternal(info.url!)}
+                  className="flex w-full items-center justify-center gap-2 rounded-[15px] bg-elevated py-3 text-[13px] font-medium text-ink transition active:scale-[0.99]"
+                >
+                  <Download size={14} /> Unduh manual di browser
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}

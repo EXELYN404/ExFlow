@@ -425,31 +425,56 @@ fn save_document_file(app: AppHandle, filename: String, base64_data: String, mim
     Err("Gagal menyimpan dokumen".into())
 }
 
-/// Downloads the update APK into the app cache so the system installer can read it.
-#[tauri::command]
-async fn download_update(app: AppHandle, url: String, name: String) -> Result<String, String> {
+/// Rejects a download that is not a whole APK. A truncated transfer or an HTML
+/// error page from the CDN both reach the installer as "Tidak dikenal" /
+/// "Terjadi masalah saat mengurai paket", so fail here with a usable message.
+fn verify_apk(path: &std::path::Path) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes.len() < 4096 {
+        return Err("Berkas pembaruan kosong. Coba lagi.".into());
+    }
+    if &bytes[..4] != b"PK\x03\x04" {
+        return Err("Server mengirim berkas yang bukan APK. Coba lagi atau unduh manual.".into());
+    }
+    let end = bytes.len();
+    let mut eocd = None;
+    for i in (end.saturating_sub(66_000)..end.saturating_sub(21)).rev() {
+        if &bytes[i..i + 4] == b"PK\x05\x06" {
+            eocd = Some(i);
+            break;
+        }
+    }
+    let eocd = eocd.ok_or_else(|| "APK tidak lengkap: indeks ZIP hilang. Coba lagi.".to_string())?;
+    let dir_size = u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap()) as usize;
+    let dir_offset = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    if dir_offset.saturating_add(dir_size) > end {
+        return Err("Unduhan terputus di tengah jalan. Coba lagi.".into());
+    }
+    if !bytes.windows(19).any(|w| w == b"AndroidManifest.xml") {
+        return Err("APK tidak memuat manifest aplikasi. Coba lagi atau unduh manual.".into());
+    }
+    Ok(())
+}
+
+async fn fetch_apk(
+    app: &AppHandle,
+    url: &str,
+    path: &std::path::Path,
+    expected: u64,
+) -> Result<(), String> {
     use futures_util::StreamExt;
     use tauri::Emitter;
-
-    let safe: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
-        .collect();
-    let file_name = if safe.ends_with(".apk") { safe } else { format!("{safe}.apk") };
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(file_name);
 
     let client = reqwest::Client::builder()
         .user_agent("ExFlow-Updater")
         .build()
         .map_err(|e| e.to_string())?;
-    let res = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let res = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("Unduhan ditolak server (HTTP {})", res.status()));
     }
     let total = res.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut received: u64 = 0;
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -458,10 +483,54 @@ async fn download_update(app: AppHandle, url: String, name: String) -> Result<St
         received += chunk.len() as u64;
         let _ = app.emit(
             "update:progress",
-            serde_json::json!({ "received": received, "total": total }),
+            serde_json::json!({ "received": received, "total": if total > 0 { total } else { expected } }),
         );
     }
-    Ok(path.to_string_lossy().to_string())
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
+
+    let want = if total > 0 { total } else { expected };
+    if want > 0 && received != want {
+        return Err(format!(
+            "Unduhan tidak lengkap ({:.1} dari {:.1} MB). Coba lagi.",
+            received as f64 / 1_048_576.0,
+            want as f64 / 1_048_576.0
+        ));
+    }
+    verify_apk(path)
+}
+
+/// Downloads the update APK into the app cache so the system installer can read it.
+/// Retries once, because a single dropped chunk used to surface as an
+/// unparseable package on the phone.
+#[tauri::command]
+async fn download_update(
+    app: AppHandle,
+    url: String,
+    name: String,
+    expected: Option<u64>,
+) -> Result<String, String> {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .collect();
+    let file_name = if safe.ends_with(".apk") { safe } else { format!("{safe}.apk") };
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(file_name);
+    let expected = expected.unwrap_or(0);
+
+    let mut last = String::from("Unduhan gagal");
+    for _ in 0..2 {
+        match fetch_apk(&app, &url, &path, expected).await {
+            Ok(()) => return Ok(path.to_string_lossy().to_string()),
+            Err(err) => {
+                last = err;
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    Err(last)
 }
 
 #[tauri::command]

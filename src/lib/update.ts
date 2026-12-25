@@ -63,6 +63,7 @@ export async function downloadApk(
     return await invoke<string>('download_update', {
       url: info.url,
       name: `ExFlow-${version}.apk`,
+      expected: info.size ?? 0,
     });
   } finally {
     unlisten();

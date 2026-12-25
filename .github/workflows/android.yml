@@ -179,6 +179,8 @@ jobs:
           fi
           unzip -p "$APK" 'classes*.dex' | grep -qa 'com/exelyn/exflow/InstallerPlugin' \
             || fail "InstallerPlugin missing from the dex; in-app updates would crash startup"
+          unzip -p "$APK" 'classes*.dex' | grep -qa 'com/exelyn/exflow/InstallResultReceiver' \
+            || fail "InstallResultReceiver missing from the dex; session installs cannot confirm"
 
           echo "== 3. engine and Rust core =="
           unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow-server.so' || fail "Lyn engine (libexflow-server.so) missing"

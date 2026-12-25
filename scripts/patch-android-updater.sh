@@ -19,6 +19,7 @@ fi
 PKG_DIR="$APP/src/main/java/com/exelyn/exflow"
 mkdir -p "$PKG_DIR" "$APP/src/main/res/xml"
 cp android/overlay/kotlin/com/exelyn/exflow/InstallerPlugin.kt "$PKG_DIR/InstallerPlugin.kt"
+cp android/overlay/kotlin/com/exelyn/exflow/InstallResultReceiver.kt "$PKG_DIR/InstallResultReceiver.kt"
 cp android/overlay/xml/exflow_file_paths.xml "$APP/src/main/res/xml/exflow_file_paths.xml"
 
 python3 - "$MANIFEST" <<'PY'
@@ -48,6 +49,14 @@ if 'exflow.fileprovider' not in xml:
     </provider>
 '''
     xml = xml.replace('</application>', provider + '    </application>', 1)
+    changed = True
+
+if 'InstallResultReceiver' not in xml:
+    receiver = '''    <receiver
+        android:name=".InstallResultReceiver"
+        android:exported="false" />
+'''
+    xml = xml.replace('</application>', receiver + '    </application>', 1)
     changed = True
 
 if changed:

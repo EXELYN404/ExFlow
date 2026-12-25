@@ -1,7 +1,9 @@
 package com.exelyn.exflow
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -11,7 +13,6 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
-import app.tauri.plugin.Plugin
 import java.io.File
 
 @InvokeArg
@@ -20,8 +21,12 @@ class InstallArgs {
 }
 
 /**
- * Opens the system package installer for an APK that ExFlow downloaded itself.
- * Same signing key means Android replaces the running app in place, keeping data.
+ * Installs an APK that ExFlow downloaded itself. A PackageInstaller session is
+ * used first: the bytes are streamed from our own file handle, so the system
+ * never has to read a content URI while the app is in the background (that copy
+ * used to fail and surface as "Terjadi masalah saat mengurai paket"). The
+ * ACTION_VIEW + FileProvider route stays as a fallback for ROMs that refuse
+ * sessions.
  */
 @TauriPlugin
 class InstallerPlugin(private val activity: Activity) : Plugin(activity) {
@@ -41,20 +46,31 @@ class InstallerPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(result)
       return
     }
+
+    var lastError: String? = null
     try {
-      val uri = FileProvider.getUriForFile(activity, authority(), file)
-      val intent = Intent(Intent.ACTION_VIEW)
-      intent.setDataAndType(uri, "application/vnd.android.package-archive")
-      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      activity.startActivity(intent)
+      startSessionInstall(file)
       val result = JSObject()
       result.put("started", true)
       result.put("needsPermission", false)
       invoke.resolve(result)
-    } catch (error: Exception) {
-      invoke.reject(error.message ?: "Gagal membuka pemasang paket")
+      return
+    } catch (error: Throwable) {
+      lastError = error.message
     }
+
+    try {
+      startIntentInstall(file)
+      val result = JSObject()
+      result.put("started", true)
+      result.put("needsPermission", false)
+      invoke.resolve(result)
+      return
+    } catch (error: Throwable) {
+      lastError = error.message ?: lastError
+    }
+
+    invoke.reject(lastError ?: "Gagal membuka pemasang paket")
   }
 
   @Command
@@ -68,6 +84,40 @@ class InstallerPlugin(private val activity: Activity) : Plugin(activity) {
   fun openInstallSettings(invoke: Invoke) {
     openUnknownSources()
     invoke.resolve()
+  }
+
+  private fun startSessionInstall(file: File) {
+    val installer = activity.packageManager.packageInstaller
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+    params.setAppPackageName(activity.packageName)
+    val sessionId = installer.createSession(params)
+    try {
+      installer.openSession(sessionId).use { session ->
+        session.openWrite("ExFlow.apk", 0L, file.length()).use { out ->
+          file.inputStream().use { input -> input.copyTo(out) }
+          session.fsync(out)
+        }
+        var flags = PendingIntent.FLAG_UPDATE_CURRENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          flags = flags or PendingIntent.FLAG_MUTABLE
+        }
+        val callback = Intent(activity, InstallResultReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(activity, sessionId, callback, flags)
+        session.commit(pending.intentSender)
+      }
+    } catch (error: Throwable) {
+      runCatching { installer.abandonSession(sessionId) }
+      throw error
+    }
+  }
+
+  private fun startIntentInstall(file: File) {
+    val uri = FileProvider.getUriForFile(activity, authority(), file)
+    val intent = Intent(Intent.ACTION_VIEW)
+    intent.setDataAndType(uri, "application/vnd.android.package-archive")
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    activity.startActivity(intent)
   }
 
   private fun authority(): String = activity.packageName + ".exflow.fileprovider"
