@@ -154,7 +154,7 @@ fn build_tree(path: str, rel: str, name: str, depth: int) -> Json {
             json.set_str(node, "type", "dir")
             let kids = json.list()
             for n in names {
-                if depth < 6 && n != "." && n != ".." && n != "node_modules" && n != ".git" && n != "project.json" {
+                if depth < 6 && n != "." && n != ".." && n != "node_modules" && n != ".git" && n != ".exflow" && n != "project.json" {
                     let child_rel = if rel.len() == 0 { n } else { rel + "/" + n }
                     json.push(kids, build_tree(path + "/" + n, child_rel, n, depth + 1))
                 }
@@ -3551,6 +3551,31 @@ fn h_room_list(req: Request) -> Response {
     }
 }
 
+
+// The exact text a room agent receives, plus the shared project memory. Kept
+// behind membership so the room can show "what the agent knows".
+fn h_room_context(req: Request) -> Response {
+    let rid = req.param("id").unwrap_or("").trim()
+    let user = req.query("user_id").unwrap_or("").trim()
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            if json.len(me) == 0 { return fail(403, "forbidden", "Anda bukan anggota room ini") }
+            let mut project = ""
+            match db.get(d, "rooms", rid) {
+                some(r) => { project = jstr(r, "project_id") },
+                none => return fail(404, "no_room", "Room tidak ditemukan")
+            }
+            let o = json.object()
+            json.set_str(o, "context", room_context(rid, ""))
+            json.set_str(o, "memory", room_memory_read(project))
+            json.set_str(o, "project_id", project)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "db_error", "Database room tidak bisa dibuka: " + e)
+    }
+}
+
 fn h_room_get(req: Request) -> Response {
     let rid = req.param("id").unwrap_or("").trim()
     let user = req.query("user_id").unwrap_or("").trim()
@@ -3783,12 +3808,107 @@ fn room_msg_label(msg_id: str, label: str) -> void {
     }
 }
 
+// ------------------------------------------------------- room memory (v1) ---
+// A room agent has to read the whole conversation, not just the prompt it was
+// called with, and the notes must survive per project so another member can
+// pick the work up later.
+fn clip_text(s: str, n: int) -> str {
+    if s.len() > n { return s.slice(0, n) + "..." }
+    return s
+}
+
+fn room_memory_file(project: str) -> str {
+    return project_root(project) + "/.exflow/room-memory.md"
+}
+
+fn room_memory_read(project: str) -> str {
+    if project.trim().len() == 0 { return "" }
+    match fs.read(room_memory_file(project)) {
+        ok(t) => { return t.trim() },
+        err(e) => { return "" }
+    }
+    return ""
+}
+
+fn room_memory_add(project: str, agent: str, who: str, task: str, status: str, files: int) -> void {
+    if project.trim().len() == 0 { return }
+    let made = fs.mkdir(project_root(project) + "/.exflow")
+    let mut body = room_memory_read(project)
+    let row = "\n## " + time.iso8601(time.now_ms()) + " · " + agent_label(agent) + "\n- dipanggil: " + who + "\n- tugas: " + clip_text(task, 240) + "\n- hasil: " + status + " · " + files.to_str() + " file berubah\n"
+    body = body + row
+    let size = body.len()
+    if size > 24000 {
+        let cut = size - 24000
+        body = body.slice(cut, size)
+    }
+    let wrote = fs.write(room_memory_file(project), body)
+}
+
+fn room_member_name(rid: str, user: str) -> str {
+    match rooms_db() {
+        ok(d) => {
+            let me = room_member(d, rid, user)
+            let n = jstr(me, "name")
+            if n.trim().len() > 0 { return n }
+            return "anggota"
+        },
+        err(e) => { return "anggota" }
+    }
+    return "anggota"
+}
+
+fn room_context(rid: str, exclude: str) -> str {
+    let mut out = ""
+    match rooms_db() {
+        ok(d) => {
+            let mut rows: List<Json> = []
+            for m in db.all(d, "room_messages") {
+                if jstr(m, "room_id") != rid { continue }
+                if jstr(m, "id") == exclude { continue }
+                rows.push(m)
+            }
+            rows = rows.sort_by(|m: Json| jint(m, "created_at"))
+            let total = rows.len()
+            let from = if total > 24 { total - 24 } else { 0 }
+            let mut i = 0
+            for m in rows {
+                i = i + 1
+                if i <= from { continue }
+                let kind = jstr(m, "sender_type")
+                let who = jstr(m, "user_name")
+                if kind == "agent" {
+                    let head = "[" + agent_label(jstr(m, "agent")) + " · " + jstr(m, "model_label") + " · dipanggil " + who + "]"
+                    let res = jstr(m, "content").trim()
+                    let shown = if res.len() == 0 { "(belum ada hasil)" } else { clip_text(res, 600) }
+                    out = out + head + "\ntugas: " + clip_text(jstr(m, "prompt"), 300) + "\nhasil: " + shown + "\n\n"
+                } else {
+                    out = out + who + ": " + clip_text(jstr(m, "content"), 400) + "\n"
+                }
+            }
+        },
+        err(e) => { }
+    }
+    return clip_text(out.trim(), 6000)
+}
+
+fn room_ask(rid: str, msg_id: str, project: str, user: str, prompt: str) -> str {
+    let ctx = room_context(rid, msg_id)
+    let mem = clip_text(room_memory_read(project), 4000)
+    if ctx.len() == 0 && mem.len() == 0 { return prompt }
+    let who = room_member_name(rid, user)
+    let mut ask = ""
+    if ctx.len() > 0 { ask = "KONTEKS ROOM (percakapan bersama di room ini, terbaru di bawah):\n" + ctx + "\n\n" }
+    if mem.len() > 0 { ask = ask + "MEMORI PROYEK (catatan kerja sebelumnya di proyek ini, jangan diulang):\n" + mem + "\n\n" }
+    return ask + "TUGAS SEKARANG (dipanggil " + who + "):\n" + prompt
+}
+
 fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agent: str, pick: str, prompt: str) -> void {
     let conf = route_conf(agent_conf(load_conf(), agent), pick, agent)
     let model = model_for(conf)
     room_msg_label(msg_id, model)
     let events = json.list()
-    let plan = generate_prd(conf, project, prompt)
+    let ask = room_ask(rid, msg_id, project, user, prompt)
+    let plan = generate_prd(conf, project, ask)
     if plan.len() > 0 {
         let ev = json.object()
         json.set_str(ev, "kind", "prd")
@@ -3798,7 +3918,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     }
     let msgs = json.list()
     json.push(msgs, chat_msg("system", system_prompt(agent, project, prompt)))
-    json.push(msgs, chat_msg("user", prompt))
+    json.push(msgs, chat_msg("user", ask))
     let mut content = ""
     let mut thinking = "Menyiapkan " + agent_label(agent) + " dengan " + model
     room_msg_update(msg_id, content, "streaming", thinking, events)
@@ -3834,6 +3954,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
             thinking = "Berhenti: " + short
             room_msg_update(msg_id, content, "error", thinking, events)
             room_queue_done(qid, "error")
+            room_memory_add(project, agent, room_member_name(rid, user), prompt, "gagal: " + short, touched)
             touch_project(project, true)
             return
         }
@@ -3878,6 +3999,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
             let clean_live = fs.remove(live)
             room_msg_update(msg_id, content, "done", thinking, events)
             room_queue_done(qid, "done")
+            room_memory_add(project, agent, room_member_name(rid, user), prompt, "selesai", touched)
             touch_project(project, true)
             return
         }
@@ -3886,6 +4008,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
             thinking = "Berhenti: empat langkah tanpa file berubah · " + touched.to_str() + " file berubah"
             room_msg_update(msg_id, content, "done", thinking, events)
             room_queue_done(qid, "done")
+            room_memory_add(project, agent, room_member_name(rid, user), prompt, "berhenti tanpa perubahan", touched)
             touch_project(project, true)
             return
         }
@@ -3895,6 +4018,7 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     thinking = "Batas pengaman tercapai · " + touched.to_str() + " file berubah"
     room_msg_update(msg_id, content, "done", thinking, events)
     room_queue_done(qid, "done")
+    room_memory_add(project, agent, room_member_name(rid, user), prompt, "batas langkah tercapai", touched)
     touch_project(project, true)
 }
 
@@ -4030,8 +4154,12 @@ fn h_room_agent(req: Request) -> Response {
             if !can_write(jstr(me, "role")) { return fail(403, "read_only", "Viewer tidak bisa memicu agen") }
             let now = time.now_ms()
             for row in db.all(d, "agent_execution_queue") {
-                if jstr(row, "room_id") == rid && jstr(row, "status") == "running" {
-                    if now - jint(row, "started_at") < 900000 {
+                if jstr(row, "room_id") == rid && (jstr(row, "status") == "running" || jstr(row, "status") == "queued") {
+                    // A row that has not started yet carries started_at = 0, so
+                    // freshness has to fall back to created_at.
+                    let mut stamp = jint(row, "started_at")
+                    if stamp == 0 { stamp = jint(row, "created_at") }
+                    if now - stamp < 900000 {
                         return fail(409, "busy", "Agen lain sedang bekerja di room ini. Tunggu sampai selesai.")
                     }
                     json.set_str(row, "status", "stale")
@@ -4400,6 +4528,7 @@ fn main() -> int {
     srv.post("/api/rooms/join", h_room_join)
     srv.get("/api/rooms", h_room_list)
     srv.get("/api/rooms/:id", h_room_get)
+    srv.get("/api/rooms/:id/context", h_room_context)
     srv.post("/api/rooms/:id/message", h_room_message)
     srv.post("/api/rooms/:id/agent", h_room_agent)
     srv.post("/api/rooms/:id/role", h_room_role)
