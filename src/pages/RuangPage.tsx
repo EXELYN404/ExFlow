@@ -348,7 +348,7 @@ export function RuangPage() {
   const [memory, setMemory] = useState<{ context: string; memory: string } | null>(null);
 
   useEffect(() => {
-    if (pane !== 'team' || !data || !identity) return;
+    if (!data || !identity) return;
     let alive = true;
     api
       .get<{ context: string; memory: string }>(`/rooms/${data.room.id}/context?user_id=${identity.id}`)
@@ -361,7 +361,7 @@ export function RuangPage() {
     return () => {
       alive = false;
     };
-  }, [pane, data?.room.id, identity, data?.messages.length]);
+  }, [data?.room.id, identity, data?.messages.length]);
 
   const running = data?.messages.find((m) => m.status === 'streaming' || m.status === 'queued') ?? null;
 
