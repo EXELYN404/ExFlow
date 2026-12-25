@@ -6,12 +6,12 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.2.4** (versionCode 7).
+Versi terbaru: **0.2.8** (versionCode 11).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.2.4.apk
+adb install -r ExFlow-0.2.8.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
@@ -79,6 +79,12 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
   sehingga langkah itu sendiri bisa dibatalkan.
 - **Live Preview** — iframe memuat `index.html` asli dari engine
   (`/preview/<id>/index.html`) dengan MIME type yang benar.
+- **Ruang kolaborasi** — host membuat room untuk satu proyek dan membagikan
+  kode undangan plus alamat hostnya. Anggota menempel keduanya di kartu
+  **Gabung room**; seluruh panggilan room mengikuti alamat host itu, termasuk
+  preview proyek. Giliran yang diminta anggota dijalankan di perangkat anggota
+  dengan model dan kuncinya sendiri, lalu hasil file serta jawabannya ditulis
+  balik ke proyek di host, sehingga host tidak perlu memegang kunci anggota.
 - **Koneksi model tanpa setup** — sekali buka, mode gratis sudah aktif dan
   semua agent bisa dipakai tanpa login. Halaman koneksi hanya menampilkan badge
   hijau "Siap Digunakan (Mode Gratis Aktif)" plus tombol hubungkan akun
