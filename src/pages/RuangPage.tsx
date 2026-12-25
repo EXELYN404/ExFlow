@@ -951,7 +951,7 @@ export function RuangPage() {
           )}
         </div>
 
-        <div className="min-h-0 flex-1 lg:hidden">
+        <div className="flex min-h-0 flex-1 flex-col lg:hidden">
           {pane === 'chat' ? chat : pane === 'team' ? <div className="p-3">{team}</div> : live}
         </div>
         <div className="hidden min-h-0 flex-1 lg:flex">{chat}</div>
