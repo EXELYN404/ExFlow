@@ -6,12 +6,12 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.2.9** (versionCode 12).
+Versi terbaru: **0.3.0** (versionCode 13).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.2.9.apk
+adb install -r ExFlow-0.3.0.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
@@ -146,9 +146,9 @@ Buka `http://localhost:12000`. Tab: `?tab=proyek`, `?tab=agent`.
 
 ## Membangun APK
 
-APK dibangun di GitHub Actions (`.github/workflows/android.yml`, tombol *Run
-workflow* atau setiap push ke `master`) dan hasilnya diunduh dari tab
-**Actions → exflow-apk**.
+APK universal (arm64-v8a, armeabi-v7a, x86_64) dibangun di GitHub Actions
+(`.github/workflows/android.yml`, tombol *Run workflow* atau setiap push ke
+`master`) dan hasilnya diunduh dari tab **Actions → exflow-apk**.
 
 Alur lokal yang sama:
 
@@ -156,10 +156,11 @@ Alur lokal yang sama:
 bash scripts/build-lyn.sh                     # compiler lyn + build/exflow-server (host)
 export ANDROID_NDK_HOME=/path/to/ndk
 bash scripts/build-curl-android.sh arm64-v8a  # libcurl + mbedTLS statis untuk sidecar
+bash scripts/build-curl-android.sh armeabi-v7a
 bash scripts/build-curl-android.sh x86_64
 bash scripts/build-android-engine.sh          # sidecar per ABI + patch cleartext loopback
 npx tauri android init                        # sekali saja
-npx tauri android build --apk
+npx tauri android build --apk --target aarch64 armv7 x86_64
 ```
 
 Engine butuh HTTPS untuk memanggil penyedia model, sedangkan NDK tidak membawa

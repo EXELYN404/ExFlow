@@ -33,6 +33,7 @@ build_abi() {
 }
 
 build_abi aarch64-linux-android arm64-v8a aarch64-linux-android24-clang
+build_abi armv7-linux-androideabi armeabi-v7a armv7a-linux-androideabi24-clang
 build_abi x86_64-linux-android x86_64 x86_64-linux-android24-clang
 
 # Manifest and Gradle patches run after `tauri android init` (see .github/workflows/android.yml).

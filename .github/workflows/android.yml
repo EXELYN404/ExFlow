@@ -41,7 +41,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -65,6 +65,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
         run: |
           bash scripts/build-curl-android.sh arm64-v8a
+          bash scripts/build-curl-android.sh armeabi-v7a
           bash scripts/build-curl-android.sh x86_64
 
       - name: Lyn sidecars per ABI
@@ -111,7 +112,7 @@ jobs:
           EXFLOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           EXFLOW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           EXFLOW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: npx tauri android build --apk --target aarch64
+        run: npx tauri android build --apk --target aarch64 armv7 x86_64
 
       - name: Check license server is in the bundle
         run: |
@@ -183,8 +184,10 @@ jobs:
             || fail "InstallResultReceiver missing from the dex; session installs cannot confirm"
 
           echo "== 3. engine and Rust core =="
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow-server.so' || fail "Lyn engine (libexflow-server.so) missing"
-          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libexflow_lib.so' || fail "Rust core (libexflow_lib.so) missing"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l "$APK" | grep -q "lib/$abi/libexflow-server.so" || fail "Lyn engine missing for $abi"
+            unzip -l "$APK" | grep -q "lib/$abi/libexflow_lib.so" || fail "Rust core missing for $abi"
+          done
 
           echo "== 4. signature =="
           "$BT/zipalign" -c -v 4 "$APK" > /dev/null || fail "APK is not 4-byte aligned"

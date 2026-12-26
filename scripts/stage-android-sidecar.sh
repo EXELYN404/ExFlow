@@ -32,6 +32,7 @@ stage() {
 }
 
 stage aarch64-linux-android arm64-v8a
+stage armv7-linux-androideabi armeabi-v7a
 stage x86_64-linux-android x86_64
 
 python3 - "$APP" "$MANIFEST" <<'PY'
