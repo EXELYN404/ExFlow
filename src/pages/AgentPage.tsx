@@ -48,7 +48,7 @@ import { Segmented, Sheet } from '../components/Ui';
 import { ConnectionSheet } from '../components/ConnectionSheet';
 import { AgentAuthSheet } from '../components/AgentAuthSheet';
 import { SnapshotSheet } from '../components/SnapshotSheet';
-import { RichText } from '../components/Code';
+import { CopyButton, RichText } from '../components/Code';
 import { ModelPill, ModelSelector } from '../components/ModelSelector';
 
 const AGENT_SUGGESTIONS = ['Rapikan struktur folder', 'Ubah desain lebih modern', 'Perbaiki error di console'];
@@ -114,19 +114,22 @@ function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
 
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[86%] rounded-[16px] rounded-br-[6px] bg-ink px-3 py-2 text-[12.5px] leading-relaxed text-canvas">
+      <div className="group flex flex-col items-end gap-1">
+        <div className="max-w-[86%] select-text whitespace-pre-wrap rounded-[16px] rounded-br-[6px] bg-ink px-3 py-2 text-[12.5px] leading-relaxed text-canvas">
           {message.text}
         </div>
+        <CopyButton value={message.text} label="Salin" className="opacity-70 group-hover:opacity-100" />
       </div>
     );
   }
 
   return (
-    <div className="flex items-start gap-2">
+    <div className="group flex items-start gap-2">
       <Avatar mode={mode} size={26} />
       <div className="min-w-0 max-w-[86%] rounded-[16px] rounded-tl-[6px] bg-surface px-3 py-2 shadow-card">
-        <RichText text={prose(documents.text)} />
+        <div className="select-text">
+          <RichText text={prose(documents.text)} />
+        </div>
         {documents.specs.map((spec, index) => (
           <DocumentCard key={`${spec.kind}-${index}`} spec={spec} />
         ))}
@@ -150,6 +153,13 @@ function Bubble({ message, mode }: { message: ChatMessage; mode: AgentMode }) {
           </div>
         )}
         {message.meta && <p className="mt-1.5 font-mono text-[9px] text-silver">{message.meta}</p>}
+        <div className="mt-1.5 flex justify-end">
+          <CopyButton
+            value={prose(documents.text)}
+            label="Salin"
+            className="opacity-70 group-hover:opacity-100"
+          />
+        </div>
       </div>
     </div>
   );

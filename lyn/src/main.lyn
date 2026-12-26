@@ -3314,6 +3314,7 @@ let mut rs_text: str = ""
 let mut rs_chunks: int = 0
 let mut rs_code: int = -1
 let mut rs_err: str = ""
+let mut rs_reasoning: bool = false
 
 fn stream_line(ws: WebSocket, line: str) -> void {
     let trimmed = line.trim()
@@ -3321,6 +3322,14 @@ fn stream_line(ws: WebSocket, line: str) -> void {
     let payload = trimmed.slice(5, trimmed.len()).trim()
     if payload.len() == 0 || payload == "[DONE]" { return }
     let doc = json.parse_or(payload, json.object())
+    let reasoning = json.get(doc, "choices.0.delta.reasoning_content").unwrap_or("")
+    if reasoning.len() > 0 && !rs_reasoning {
+        rs_reasoning = true
+        let ev = json.object()
+        json.set_str(ev, "t", "status")
+        json.set_str(ev, "text", "Model sedang berpikir…")
+        ws.send(json.encode(ev))
+    }
     let piece = json.get(doc, "choices.0.delta.content").unwrap_or("")
     if piece.len() == 0 { return }
     rs_text = rs_text + piece
@@ -3360,6 +3369,139 @@ fn rs_event(ws: WebSocket, kind: str, text: str) -> void {
     json.set_str(o, "t", kind)
     json.set_str(o, "text", text)
     ws.send(json.encode(o))
+}
+
+fn reset_rs() -> void {
+    rs_buf = ""
+    rs_text = ""
+    rs_chunks = 0
+    rs_code = -1
+    rs_err = ""
+    rs_reasoning = false
+}
+
+// Same SSE transport as the NVIDIA path, but usable for the configured free
+// route and for a user-supplied OpenAI-compatible endpoint.
+fn call_chat_stream_ws(url: str, key: str, model: str, msgs: Json, max_tokens: int, ws: WebSocket) -> Json {
+    free_gate(url)
+    let out = json.object()
+    json.set_str(out, "model", model)
+    let body = json.object()
+    json.set_str(body, "model", model)
+    json.set(body, "messages", msgs)
+    json.set_bool(body, "stream", true)
+    if max_tokens > 0 { json.set_int(body, "max_tokens", max_tokens) }
+    if url.contains("nvidia") {
+        let opts = json.object()
+        json.set_bool(opts, "enable_thinking", false)
+        json.set(body, "chat_template_kwargs", opts)
+    }
+    let mut headers = auth_headers(key)
+    headers.set("Accept", "text/event-stream")
+    let ch: Channel<str> = chan(256)
+    let task = spawn(|| stream_worker(url, json.encode(body), headers, ch))
+    let mut open = true
+    while open {
+        match ch.recv() {
+            none => { open = false },
+            some(chunk) => {
+                if chunk.starts_with("__CODE__") {
+                    rs_code = chunk.slice(8, chunk.len()).to_int()
+                } else if chunk.starts_with("__ERR__") {
+                    rs_err = chunk.slice(7, chunk.len())
+                } else {
+                    stream_chunk(ws, chunk)
+                }
+            }
+        }
+    }
+    let joined = await(task)
+    if rs_err.len() > 0 {
+        json.set_str(out, "error", rs_err)
+        return out
+    }
+    json.set_int(out, "status", rs_code)
+    if rs_text.len() > 0 {
+        json.set_bool(out, "ok", true)
+        json.set_str(out, "content", rs_text)
+        return out
+    }
+    let mut why = "Model mengembalikan jawaban kosong (HTTP " + rs_code.to_str() + ")"
+    if rs_code == 429 || rs_code == 402 { why = "Rute gratis sedang dibatasi provider (HTTP " + rs_code.to_str() + ")" }
+    if rs_code == 413 { why = "Permintaan terlalu besar untuk provider ini (HTTP 413). Ringkas konteks atau pilih model lain." }
+    json.set_str(out, "error", why)
+    return out
+}
+
+fn send_full_delta(ws: WebSocket, content: str) -> void {
+    if content.len() == 0 { return }
+    rs_text = content
+    let ev = json.object()
+    json.set_str(ev, "t", "delta")
+    json.set_str(ev, "text", content)
+    ws.send(json.encode(ev))
+}
+
+fn chat_complete_stream_ws(c: Json, msgs: Json, max_tokens: int, ws: WebSocket) -> Json {
+    let base = base_for(c)
+    if base.len() == 0 { return err_json("Rute model belum diatur") }
+    let mut key = key_for(c)
+    if key.len() == 0 && conf_provider(c) == "free" { key = free_key() }
+    let models = candidate_models(c)
+    if models.len() == 0 { return err_json("Model belum dipilih") }
+    let mut last = err_json("Model tidak menjawab")
+    for m in models {
+        reset_rs()
+        let res = call_chat_stream_ws(chat_endpoint(base), key, m, msgs, max_tokens, ws)
+        if jbool(res, "ok") {
+            json.set_str(res, "provider", conf_provider(c))
+            return res
+        }
+        last = res
+        if rs_text.len() > 0 { return res }
+    }
+    // Some gateways ignore stream=true and only return a JSON body.
+    for m in models {
+        if rs_text.len() > 0 { break }
+        let res = call_chat_url(chat_endpoint(base), key, m, msgs, max_tokens)
+        if jbool(res, "ok") {
+            json.set_str(res, "provider", conf_provider(c))
+            send_full_delta(ws, jstr(res, "content"))
+            return res
+        }
+        last = res
+    }
+    if conf_provider(c) == "free" {
+        for pair in free_fallbacks() {
+            let url = pair.split("|")[0].trim()
+            let model = pair.split("|")[1].trim()
+            reset_rs()
+            let res = call_chat_stream_ws(url, "", model, msgs, max_tokens, ws)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", "free fallback")
+                return res
+            }
+            last = res
+            if rs_text.len() > 0 { return res }
+        }
+        for pair in free_fallbacks() {
+            if rs_text.len() > 0 { break }
+            let url = pair.split("|")[0].trim()
+            let model = pair.split("|")[1].trim()
+            let res = call_chat_url(url, "", model, msgs, max_tokens)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", "free fallback")
+                send_full_delta(ws, jstr(res, "content"))
+                return res
+            }
+            last = res
+        }
+    }
+    let etext = jstr(last, "error")
+    if etext.contains("HTTP 401") || etext.contains("HTTP 403") {
+        json.set_str(last, "error", "Kunci API model ini belum diatur atau ditolak. Pilih Auto Free, atau isi kunci di Pengaturan. " + etext)
+    }
+    return last
 }
 
 fn run_research_stream(ws: WebSocket, raw: str) -> int {
@@ -3435,6 +3577,7 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
     rs_chunks = 0
     rs_code = -1
     rs_err = ""
+    rs_reasoning = false
     let mut model = ""
     let mut provider = ""
     let key = nvidia_key()
@@ -3475,18 +3618,8 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
         }
     }
     if rs_text.len() == 0 {
-        let mut res = err_json("Model riset belum menjawab")
-        if key.len() > 0 { res = nvidia_complete(msgs, 1200) }
-        if !jbool(res, "ok") {
-            let c = load_conf()
-            let fallback = chat_complete(c, msgs, 1200)
-            if jbool(fallback, "ok") {
-                json.set_str(fallback, "provider", conf_provider(c) + " (fallback)")
-                res = fallback
-            } else if key.len() == 0 {
-                res = fallback
-            }
-        }
+        let c = load_conf()
+        let mut res = chat_complete_stream_ws(c, msgs, 1200, ws)
         if !jbool(res, "ok") {
             let low = jstr(res, "error").lower()
             if low.contains("413") || low.contains("too large") || low.contains("payload") {
@@ -3494,22 +3627,17 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
                 json.push(lean, chat_msg("system", research_system(searched, found)))
                 append_history(lean, history)
                 json.push(lean, chat_msg("user", question))
-                let retry = chat_complete(load_conf(), lean, 1200)
+                let retry = chat_complete_stream_ws(c, lean, 1200, ws)
                 if jbool(retry, "ok") { res = retry }
             }
         }
-        if !jbool(res, "ok") {
+        if !jbool(res, "ok") && rs_text.len() == 0 {
             rs_event(ws, "error", jstr(res, "error"))
             return 0
         }
-        let content = jstr(res, "content")
-        rs_text = content
+        if rs_text.len() == 0 { send_full_delta(ws, jstr(res, "content")) }
         model = jstr(res, "model")
         provider = jstr(res, "provider")
-        let ev = json.object()
-        json.set_str(ev, "t", "delta")
-        json.set_str(ev, "text", content)
-        ws.send(json.encode(ev))
     }
     let cres = json.object()
     json.set_str(cres, "content", rs_text)
@@ -5871,15 +5999,31 @@ fn h_certificate(req: Request) -> Response {
 
 // The Cloudflare license worker signs tokens that the local SQLite store
 // cannot know about. Ask the worker before rejecting a valid remote session.
+let mut remote_license_cache: List<Json> = []
+
 fn remote_license_ok(token: str) -> bool {
     let mut base = io.env("EXFLOW_LICENSE_SERVER_URL").unwrap_or("").trim()
     if base.len() == 0 || token.len() == 0 { return false }
+    let now = time.now_ms()
+    for row in remote_license_cache {
+        if jstr(row, "token") == token && now - jint(row, "at") < 60000 {
+            return jbool(row, "ok")
+        }
+    }
     while base.ends_with("/") { base = base.slice(0, base.len() - 1) }
     let url = base + "/api/license/check?token=" + url_encode(token)
+    let mut ok = false
     match http.get(url, auth_headers("")) {
-        ok(r) => { return r.status() == 200 },
-        err(e) => { return false }
+        ok(r) => { ok = r.status() == 200 },
+        err(e) => { ok = false }
     }
+    if remote_license_cache.len() > 32 { remote_license_cache = [] }
+    let row = json.object()
+    json.set_str(row, "token", token)
+    json.set_bool(row, "ok", ok)
+    json.set_int(row, "at", now)
+    remote_license_cache.push(row)
+    return ok
 }
 
 fn research_access(token: str) -> Json {

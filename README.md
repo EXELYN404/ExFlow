@@ -6,12 +6,12 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.3.2** (versionCode 15).
+Versi terbaru: **0.3.3** (versionCode 16).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.3.2.apk
+adb install -r ExFlow-0.3.3.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
@@ -95,7 +95,9 @@ Vite/React/Tailwind  ── HTTP + WebSocket ──>  Lyn 1.3 (sidecar native)
 - **Exelyn Research** — mode chat default: tanya jawab teknis dengan kunci
   NVIDIA yang tersimpan khusus untuk mode ini (kunci `nvapi-…` tidak pernah
   dipakai mode agen). Bila kunci belum ada, rute gratis dicoba berurutan dan
-  aplikasi menampilkan pesan kuota, bukan jawaban palsu.
+  aplikasi menampilkan pesan kuota, bukan jawaban palsu. Jawaban dikirim
+  streaming per potongan dari engine, termasuk saat model sedang menalar;
+  setiap pesan punya tombol salin dan teksnya bisa diseleksi.
 - **Kelas** — akademi 7 modul bergaya kursus interaktif: konsep, diagram,
   perbandingan prompt kurang tepat vs terstruktur (dengan syntax highlighting),
   dan cek pemahaman. Progres hanya bertambah setelah semua jawaban benar dan
