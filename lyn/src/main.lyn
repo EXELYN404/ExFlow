@@ -1,3 +1,4 @@
+@link("curl")
 // ExFlow engine — real projects on disk, real agent runs, zero mock data.
 // Compiled with Lyn 1.3.0 into a native sidecar the Tauri host runs locally.
 import std.io
@@ -25,6 +26,7 @@ let mut boot_ms: int = time.now_ms()
 let mut active_port: int = 12001
 // Holds the tail of a split SSE line between stream chunks.
 let mut sse_tail: str = ""
+let mut free_gate_at: int = 0
 let ws_ready: bool = fs.mkdir(WORKSPACE).unwrap_or(false)
 let conf_ready: bool = fs.mkdir(CONF_DIR).unwrap_or(false)
 let live_ready: bool = fs.mkdir(CONF_DIR + "/live").unwrap_or(false)
@@ -91,6 +93,53 @@ fn put(root: str, rel: str, content: str) -> int {
     }
 }
 
+fn put_deep(root: str, rel: str, content: str) -> int {
+    if rel.contains("/") {
+        let parent = rel.slice(0, rel.index_of("/"))
+        ensure_dir(root + "/" + parent)
+    }
+    return put(root, rel, content)
+}
+
+fn code_block_for(content: str, path: str) -> str {
+    let mut rest = content
+    while true {
+        let i = rest.index_of("```")
+        if i < 0 { break }
+        let after = rest.slice(i + 3, rest.len())
+        let nl = after.index_of("\n")
+        if nl < 0 { break }
+        let lang = after.slice(0, nl).trim().lower()
+        let body = after.slice(nl + 1, after.len())
+        let end = body.index_of("```")
+        if end < 0 { break }
+        let block = body.slice(0, end).trim()
+        let mut ok = false
+        if path.contains(".js") {
+            if lang == "js" || lang == "javascript" || lang.len() == 0 { ok = true }
+        } else if path.contains(".css") {
+            if lang == "css" || lang.len() == 0 { ok = true }
+        } else if path.contains(".html") {
+            if lang == "html" || lang.len() == 0 { ok = true }
+        } else {
+            ok = true
+        }
+        if ok && block.len() > 40 { return block }
+        rest = body.slice(end + 3, body.len())
+    }
+    return ""
+}
+
+fn harvest_code(id: str, content: str, missing: List<str>) -> int {
+    let root = project_root(id)
+    let mut n = 0
+    for path in missing {
+        let code = code_block_for(content, path)
+        if code.len() > 0 && put_deep(root, path, code) > 0 { n = n + 1 }
+    }
+    return n
+}
+
 fn ensure_parent(root: str, rel: str) -> void {
     let parts = rel.split("/")
     if parts.len() < 2 { return }
@@ -126,6 +175,69 @@ fn read_meta(id: str) -> Option<Json> {
         },
         err(e) => return none
     }
+}
+
+fn project_brief(id: str, limit: int) -> str {
+    if !valid_id(id) { return "" }
+    let root = project_root(id)
+    if !fs.exists(root + "/project.json") { return "" }
+    let mut out = "ISI PROYEK NYATA (baca ini sebelum menjawab):\nSTRUKTUR:\n" + tree_text(build_tree(root, "", jstr(read_meta(id).unwrap_or(json.object()), "name"), 0), "")
+    out = out + "\nISI FILE:\n"
+    for f in json.get_list(collect_files(root, ""), "files") {
+        let path = jstr(f, "path")
+        let content = jstr(f, "content")
+        let low = path.lower()
+        if content.len() == 0 { continue }
+        if !(low.ends_with(".html") || low.ends_with(".css") || low.ends_with(".js") || low.ends_with(".ts") || low.ends_with(".tsx") || low.ends_with(".json") || low.ends_with(".md") || low.ends_with(".txt")) { continue }
+        let room = limit - out.len()
+        if room < 200 { break }
+        let body = if content.len() > room { content.slice(0, room) + "\n... terpotong" } else { content }
+        out = out + "\n--- " + path + " ---\n" + body + "\n"
+    }
+    return out
+}
+
+fn project_hits(id: str, question: str, limit: int) -> str {
+    if !valid_id(id) { return "" }
+    let root = project_root(id)
+    if !fs.exists(root + "/project.json") { return "" }
+    let words = search_keywords(question)
+    let mut out = "KUTIPAN LANGSUNG DARI PROYEK (jawab dari kutipan ini; jangan bilang belum melihat file):\n"
+    let mut found = 0
+    for f in json.get_list(collect_files(root, ""), "files") {
+        let path = jstr(f, "path")
+        let content = jstr(f, "content")
+        let low_path = path.lower()
+        if content.len() == 0 { continue }
+        if !(low_path.ends_with(".html") || low_path.ends_with(".css") || low_path.ends_with(".js") || low_path.ends_with(".ts") || low_path.ends_with(".tsx") || low_path.ends_with(".json") || low_path.ends_with(".md")) { continue }
+        let low = content.lower()
+        let mut last_end = 0
+        for w in words {
+            if w.len() < 4 { continue }
+            let mut from = 0
+            let mut n = 0
+            while n < 3 {
+                let p = low.slice(from, low.len()).index_of(w)
+                if p < 0 { break }
+                let abs = from + p
+                if abs >= last_end {
+                    let mut start = abs - 300
+                    if start < 0 { start = 0 }
+                    let mut end = abs + 1600
+                    if end > content.len() { end = content.len() }
+                    let snippet = content.slice(start, end)
+                    if out.len() + snippet.len() + path.len() + 40 > limit { return out }
+                    out = out + "\n--- " + path + " (kata: " + w + ") ---\n" + snippet + "\n"
+                    found = found + 1
+                    last_end = end
+                }
+                from = abs + w.len()
+                n = n + 1
+            }
+        }
+    }
+    if found == 0 { return "" }
+    return out
 }
 
 fn count_files(path: str, depth: int) -> int {
@@ -466,6 +578,21 @@ fn h_agent_live(req: Request) -> Response {
     return http.json(200, json.encode(o))
 }
 
+fn h_agent_cancel(req: Request) -> Response {
+    let body = body_json(req)
+    let id = jstr(body, "project").trim()
+    if !valid_id(id) { return fail(400, "invalid_id", "ID tidak valid") }
+    ensure_dir(CONF_DIR + "/cancel")
+    match fs.write(agent_cancel_marker(id), time.now_ms().to_str()) {
+        ok(v) => {
+            let o = json.object()
+            json.set_bool(o, "ok", true)
+            return ok_json(json.encode(o))
+        },
+        err(e) => return fail(500, "cancel_failed", e)
+    }
+}
+
 fn h_update_check(req: Request) -> Response {
     let fallback = io.env("EXFLOW_APP_VERSION").unwrap_or("0.0.0")
     let current = req.query("current").unwrap_or(fallback).trim()
@@ -569,13 +696,40 @@ fn tool_rules() -> str {
 ISI FILE LENGKAP
 </tool>
 
-- Alat lain: read_file, list_dir, make_dir, delete_file, read_skill (membaca panduan di folder aplikasi).
+- Alat lain: read_file, replace_in_file, list_dir, make_dir, delete_file, read_skill (membaca panduan di folder aplikasi).
+- Untuk mengubah sebagian file besar, pakai replace_in_file agar tidak perlu menulis ulang seluruh file:
+<tool name="replace_in_file" path="index.html"><old>teks lama persis</old><new>teks baru</new></tool>
 - Beberapa blok alat boleh ditulis dalam satu balasan. Kumpulkan semua file yang perlu dibaca sekaligus, dan semua file yang perlu ditulis sekaligus.
 - Path relatif terhadap folder proyek, tanpa garis miring di depan, tanpa dua titik.
 - Struktur folder, nama file, dan cara kerja kamu tentukan sendiri dari permintaan pengguna. Tidak ada susunan yang diwajibkan aplikasi.
 - Aplikasi berjalan offline: jangan memuat aset dari CDN, semua aset ada di dalam proyek.
 - Setelah blok alat selesai, tulis ringkasan singkat dalam bahasa Indonesia.
 - Jika permintaan sudah selesai, jangan menulis alat lagi; cukup ringkasan."##
+}
+
+fn tool_rules_free() -> str {
+    return r##"CARA KERJA (RUTE GRATIS)
+- Path selalu relatif terhadap folder proyek: index.html, scripts/app.js, styles/app.css. Jangan pernah menulis workspace/nama-proyek/... atau /absolute/path.
+- File baru atau file kecil (<4KB): tulis dengan write_file dan isi LENGKAP.
+- File yang sudah ada dan besar: baca sekali dengan read_file, lalu ubah bagian kecil memakai replace_in_file dengan anchor 1-3 baris persis. Jangan menulis ulang seluruh file besar.
+- Beberapa replace_in_file kecil boleh dalam satu balasan. Jangan menyalin kode ke teks biasa.
+- Jangan menulis PRD, rencana panjang, TODO, atau placeholder.
+- Setelah blok alat, tulis ringkasan 1-2 kalimat. Jika selesai, jangan menulis alat lagi.
+
+FORMAT ALAT:
+<tool name="write_file" path="index.html">
+ISI FILE LENGKAP
+</tool>
+
+<tool name="read_file" path="index.html">
+
+<tool name="replace_in_file" path="scripts/app.js"><old>teks lama persis</old><new>teks baru</new></tool>
+
+<tool name="list_dir" path=".">
+
+<tool name="make_dir" path="folder">
+<tool name="delete_file" path="file">
+"##
 }
 
 fn skill_catalog() -> str {
@@ -719,9 +873,20 @@ fn system_prompt(agent: str, id: str, ask: str) -> str {
     if brief.len() > 0 { out = out + "\nBRIEF: " + brief }
     out = out + "\nFOLDER PROYEK: " + project_root(id) + " (semua path alat relatif terhadap folder ini, tanpa nama folder proyek di depan)"
     out = out + "\nISI FOLDER:\n" + (if tree.trim().len() == 0 { "(kosong)" } else { tree })
-    if prd.len() > 0 { out = out + "\nRENCANA UNTUK PERMINTAAN INI (kamu susun sendiri, boleh diperbarui):\n" + prd }
+    if prd.len() > 0 { out = out + "\nRENCANA UNTUK PERMINTAAN INI (kamu susun sendiri, boleh diperbarui):\n" + compact_text(prd, 3000) }
     let docs = if wants_document(ask) { document_rules() } else { "" }
     return out + "\n" + tool_rules() + runtime_rules() + skill_rules() + docs
+}
+
+fn system_prompt_free(agent: str, id: str, ask: str) -> str {
+    let meta = read_meta(id).unwrap_or(json.object())
+    let tree = tree_text(build_tree(project_root(id), "", ".", 0), "")
+    let mut out = "Kamu adalah " + agent_label(agent) + ", agen yang mengerjakan proyek di ExFlow. Bahasa Indonesia ringkas. Jangan menulis TODO atau placeholder."
+    out = out + "\n\nPROYEK: " + jstr(meta, "name") + "\nISI FOLDER:\n" + (if tree.trim().len() == 0 { "(kosong)" } else { tree })
+    out = out + "\nSemua path alat relatif terhadap folder proyek."
+    out = out + "\n\nATURAN RUTE GRATIS:\n- Jangan menulis PRD, rencana, atau penjelasan panjang di jawaban.\n- Langsung balas dengan blok alat <tool name=\"write_file\">...</tool>.\n- Tulis satu file utuh per balasan; jangan menyalin kode ke teks biasa.\n- Ringkas kode tanpa komentar berlebihan agar selesai dalam batas output.
+- Sebelum mengubah file yang sudah ada, baca dulu dengan read_file. Tulis ulang file LENGKAP; jangan mengganti file dengan versi lebih pendek atau menghapus fitur."
+    return out + "\n" + tool_rules_free() + runtime_rules()
 }
 
 fn ws_send(ws: WebSocket, payload: str) -> void {
@@ -754,20 +919,100 @@ fn chat_msg(role: str, content: str) -> Json {
 }
 
 fn attr(head: str, key: str) -> str {
-    let needle = key + "=\""
+    let needle = key + "="
     let i = head.index_of(needle)
     if i < 0 { return "" }
-    let from = head.slice(i + needle.len(), head.len())
-    let j = from.index_of("\"")
-    if j < 0 { return "" }
-    return from.slice(0, j)
+    let from = head.slice(i + needle.len(), head.len()).trim()
+    if from.len() == 0 { return "" }
+    if from.starts_with("\"") {
+        let rest = from.slice(1, from.len())
+        let j = rest.index_of("\"")
+        if j < 0 { return "" }
+        return rest.slice(0, j)
+    }
+    if from.starts_with("'") {
+        let rest = from.slice(1, from.len())
+        let j = rest.index_of("'")
+        if j < 0 { return "" }
+        return rest.slice(0, j)
+    }
+    let mut end = from.len()
+    for sep in [" ", "\t", "\n", ">"] {
+        let k = from.index_of(sep)
+        if k >= 0 && k < end { end = k }
+    }
+    return from.slice(0, end)
+}
+
+
+fn replace_lines(before: str, old_text: str, new_text: str) -> str {
+    let b = before.split("\n")
+    let o = old_text.split("\n")
+    let mut start = 0
+    while start < o.len() && o[start].trim().len() == 0 { start = start + 1 }
+    let mut end = o.len()
+    while end > start && o[end - 1].trim().len() == 0 { end = end - 1 }
+    let n = end - start
+    if n == 0 || n > b.len() { return "" }
+    for i in 0..(b.len() - n + 1) {
+        let mut same = true
+        for j in 0..n {
+            if b[i + j].trim() != o[start + j].trim() { same = false }
+        }
+        if same {
+            let mut out = ""
+            for k in 0..i { out = out + b[k] + "\n" }
+            out = out + new_text
+            if i + n < b.len() {
+                if !out.ends_with("\n") { out = out + "\n" }
+                for k in (i + n)..b.len() {
+                    out = out + b[k]
+                    if k + 1 < b.len() { out = out + "\n" }
+                }
+            }
+            return out
+        }
+    }
+    return ""
+}
+
+fn clean_tool_path(root: str, raw: str) -> str {
+    let mut p = raw.trim().replace("\\", "/")
+    while p.starts_with("./") { p = p.slice(2, p.len()) }
+    let parts = root.split("/")
+    let id = parts[parts.len() - 1]
+    for _ in 0..3 {
+        if p.starts_with("workspace/") {
+            let rest = p.slice(10, p.len())
+            let slash = rest.index_of("/")
+            if slash > 0 {
+                let maybe = rest.slice(0, slash)
+                if root.ends_with("workspace/" + maybe) {
+                    p = rest.slice(slash + 1, rest.len())
+                    continue
+                }
+            }
+        }
+        if id.len() > 0 && p.starts_with(id + "/") {
+            p = p.slice(id.len() + 1, p.len())
+            continue
+        }
+        break
+    }
+    return p
 }
 
 fn run_tool(root: str, name: str, path: str, body: str) -> Json {
     let out = json.object()
     json.set_str(out, "tool", name)
     json.set_str(out, "path", path)
-    let p = path.trim().replace("\\", "/")
+    json.set_bool(out, "changed", false)
+    let mut p = clean_tool_path(root, path)
+    if p.len() == 0 && (name == "read_file" || name == "list_dir" || name == "read_skill" || name == "delete_file" || name == "make_dir") {
+        let b = body.trim()
+        if b.len() > 0 && !b.contains("\n") && !b.contains("<") { p = clean_tool_path(root, b) }
+    }
+    if p.len() == 0 && name == "list_dir" { p = "." }
     if p.len() == 0 || p.starts_with("/") || p.contains("..") {
         json.set_bool(out, "ok", false)
         json.set_str(out, "detail", "Path tidak valid")
@@ -789,11 +1034,70 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
     let full = root + "/" + p
     if name == "write_file" {
         ensure_parent(root, p)
+        let before = fs.read(full).unwrap_or("")
+        let mut destructive = before.len() > 1200 && body.len() * 100 < before.len() * 80
+        if !destructive && p.ends_with(".html") && before.len() > 1200 {
+            let old_ids = count_occ(before, "id=\"")
+            let new_ids = count_occ(body, "id=\"")
+            if old_ids >= 4 && new_ids * 100 < old_ids * 70 { destructive = true }
+        }
+        if destructive {
+            json.set_bool(out, "ok", false)
+            json.set_str(out, "detail", "Ditolak: tulisan baru menghapus sebagian besar isi file (" + before.len().to_str() + " byte menjadi " + body.len().to_str() + " byte, atau elemen id hilang). Baca file lama dengan read_file lalu tulis ulang LENGKAP dan tambahkan perubahan tanpa menghapus fitur. Bila pengguna memang minta menghapus file, pakai delete_file dulu.")
+            return out
+        }
         match fs.write(full, body) {
             ok(v) => {
                 json.set_bool(out, "ok", true)
+                json.set_bool(out, "changed", before != body)
                 json.set_str(out, "detail", body.len().to_str() + " byte ditulis")
                 json.set_str(out, "lint", ui_lint(p, body))
+            },
+            err(e) => {
+                json.set_bool(out, "ok", false)
+                json.set_str(out, "detail", e)
+            }
+        }
+        return out
+    }
+    if name == "replace_in_file" {
+        let oi = body.index_of("<old>")
+        let oe = body.index_of("</old>")
+        let ni = body.index_of("<new>")
+        let ne = body.index_of("</new>")
+        if oi < 0 || oe < 0 || ni < 0 || ne < 0 {
+            json.set_bool(out, "ok", false)
+            json.set_str(out, "detail", "Format replace_in_file: <old>teks lama</old><new>teks baru</new>")
+            return out
+        }
+        let old_text = body.slice(oi + 5, oe)
+        let new_text = body.slice(ni + 5, ne)
+        let before = fs.read(full).unwrap_or("")
+        if old_text.len() == 0 {
+            json.set_bool(out, "ok", false)
+            json.set_str(out, "detail", "Teks lama kosong.")
+            return out
+        }
+        let mut after = before.replace(old_text, new_text)
+        if after == before {
+            after = replace_lines(before, old_text, new_text)
+        }
+        if after.len() == 0 {
+            json.set_bool(out, "ok", false)
+            json.set_str(out, "detail", "Teks lama tidak ditemukan. Pakai anchor pendek dan unik, satu atau dua baris persis dari read_file.")
+            return out
+        }
+        if before.len() > 1200 && after.len() * 100 < before.len() * 30 {
+            json.set_bool(out, "ok", false)
+            json.set_str(out, "detail", "Ditolak: penggantian menghapus sebagian besar file. Pecah menjadi beberapa penggantian kecil.")
+            return out
+        }
+        match fs.write(full, after) {
+            ok(v) => {
+                json.set_bool(out, "ok", true)
+                json.set_bool(out, "changed", true)
+                json.set_str(out, "detail", "Diganti: " + old_text.len().to_str() + " byte menjadi " + new_text.len().to_str() + " byte")
+                json.set_str(out, "lint", ui_lint(p, after))
             },
             err(e) => {
                 json.set_bool(out, "ok", false)
@@ -850,8 +1154,10 @@ fn run_tool(root: str, name: str, path: str, body: str) -> Json {
         return out
     }
     if name == "delete_file" {
+        let existed = fs.exists(full)
         let r = fs.remove(full)
         json.set_bool(out, "ok", !fs.exists(full))
+        json.set_bool(out, "changed", existed && !fs.exists(full))
         json.set_str(out, "detail", "File dihapus")
         return out
     }
@@ -873,6 +1179,14 @@ fn count_occ(hay: str, needle: str) -> int {
 }
 
 fn lint_js(src: str) -> str {
+    let mut first = ""
+    for raw in src.split("\n") {
+        let t = raw.trim()
+        if t.len() > 0 { first = t; break }
+    }
+    if first.ends_with("\{") && first.contains("(") && !first.starts_with("function") && !first.starts_with("if") && !first.starts_with("for") && !first.starts_with("while") && !first.starts_with("switch") && !first.starts_with("catch") && !first.starts_with("else") && !first.starts_with("try") && !first.starts_with("//") && !first.starts_with("/*") {
+        return "deklarasi fungsi di awal file tanpa kata kunci function"
+    }
     let mut i = 0
     let mut line = 1
     let mut mode = 0
@@ -979,7 +1293,7 @@ fn exec_tools(ws: WebSocket, id: str, content: str) -> Json {
         total = total + 1
         if ok {
             count = count + 1
-            if name != "read_file" && name != "list_dir" && name != "read_skill" { changed = changed + 1 }
+            if jbool(res, "changed") { changed = changed + 1 }
             if name == "read_skill" && path.contains("unslop") { unslop = true }
             if jstr(res, "lint").len() > 0 { lint = path + ": " + jstr(res, "lint") }
             if name == "write_file" && is_ui_file(path) { ui = true }
@@ -1004,7 +1318,7 @@ fn results_text(results: Json) -> str {
         let ok = if jbool(r, "ok") { "ok" } else { failed = failed + 1; "gagal" }
         out = out + "- " + jstr(r, "tool") + " " + jstr(r, "path") + ": " + ok
         let detail = jstr(r, "detail")
-        let cap = if jstr(r, "tool") == "read_skill" { 40000 } else { if jstr(r, "tool") == "read_file" { 5000 } else { 1200 } }
+        let cap = if jstr(r, "tool") == "read_skill" { 16000 } else { if jstr(r, "tool") == "read_file" { 16000 } else { 1200 } }
         if detail.len() > 0 {
             let short = if detail.len() > cap { detail.slice(0, cap) + "\n...(dipotong, berkas lebih panjang. Baca berkas rujukan lain bila perlu bagian lanjutan)" } else { detail }
             out = out + " - " + short
@@ -1093,6 +1407,173 @@ fn snapshot_restore(id: str, stamp: str) -> bool {
     return copy_tree(source, root)
 }
 
+fn path_like(t: str) -> bool {
+    let low = t.lower()
+    if t.len() < 4 || t.starts_with("/") || t.contains("..") || t.contains("://") { return false }
+    return low.ends_with(".html") || low.ends_with(".css") || low.ends_with(".js") || low.ends_with(".ts") || low.ends_with(".tsx") || low.ends_with(".jsx") || low.ends_with(".md") || low.ends_with(".json") || low.ends_with(".svg") || low.ends_with(".py") || low.ends_with(".sh")
+}
+
+fn trim_edges(t: str) -> str {
+    let mut v = t.trim()
+    let cut = ".,;:()[]`\"'"
+    while v.len() > 0 && cut.contains(v.substr(0, 1)) { v = v.slice(1, v.len()) }
+    while v.len() > 0 && cut.contains(v.substr(v.len() - 1, 1)) { v = v.slice(0, v.len() - 1) }
+    return v
+}
+
+fn requested_paths(text: str) -> List<str> {
+    let mut out: List<str> = []
+    for raw in text.split(" ") {
+        let t = trim_edges(raw)
+        if !path_like(t) { continue }
+        let mut seen = false
+        for item in out { if item == t { seen = true } }
+        if !seen { out.push(t) }
+    }
+    return out
+}
+
+fn missing_requested(id: str, prompt: str) -> List<str> {
+    let mut out: List<str> = []
+    for path in requested_paths(prompt) {
+        if !fs.exists(project_root(id) + "/" + path) { out.push(path) }
+    }
+    return out
+}
+
+fn join_paths(items: List<str>) -> str {
+    let mut out = ""
+    for item in items {
+        if out.len() > 0 { out = out + ", " }
+        out = out + item
+    }
+    return out
+}
+
+fn quoted_values(src: str, marker: str) -> List<str> {
+    let mut out: List<str> = []
+    let mut rest = src
+    while true {
+        let i = rest.index_of(marker)
+        if i < 0 { break }
+        let after = rest.slice(i + marker.len(), rest.len())
+        let t = after.trim()
+        let q = t.substr(0, 1)
+        if q == "'" || q == "\"" {
+            let e = t.slice(1, t.len()).index_of(q)
+            if e >= 0 { out.push(t.slice(1, e + 1)) }
+        }
+        rest = after
+    }
+    return out
+}
+
+fn ui_consistency(id: str) -> str {
+    let root = project_root(id)
+    let files = json.get_list(collect_files(root, ""), "files")
+    let mut html = ""
+    let mut js_paths: List<str> = []
+    let mut js_src: List<str> = []
+    let mut css = ""
+    for f in files {
+        let path = jstr(f, "path")
+        let low = path.lower()
+        if low.ends_with(".html") && html.len() == 0 { html = jstr(f, "content") }
+        if low.ends_with(".js") || low.ends_with(".jsx") || low.ends_with(".ts") || low.ends_with(".tsx") {
+            js_paths.push(path)
+            js_src.push(jstr(f, "content"))
+        }
+        if low.ends_with(".css") { css = css + jstr(f, "content") }
+    }
+    if html.len() == 0 { return "" }
+    let mut missing = ""
+    let mut n = 0
+    while n < js_paths.len() {
+        let src = js_src[n]
+        let mut ids: List<str> = []
+        for v in quoted_values(src, "getElementById(") { ids.push(v) }
+        for v in quoted_values(src, "querySelector(\"#") { ids.push(v) }
+        for v in quoted_values(src, "querySelector('#") { ids.push(v) }
+        for name in ids {
+            if html.contains("id=\"" + name + "\"") || html.contains("id='" + name + "'") { continue }
+            if missing.len() > 0 { missing = missing + "; " }
+            missing = missing + js_paths[n] + " memakai id \"" + name + "\" yang tidak ada di HTML"
+        }
+        n = n + 1
+    }
+    if css.contains("[data-theme=") && (css.len() > 0) {
+        let mut k = 0
+        while k < js_src.len() {
+            if js_src[k].contains("classList.add('dark')") || js_src[k].contains("classList.add(\"dark\")") {
+                if missing.len() > 0 { missing = missing + "; " }
+                missing = missing + js_paths[k] + " memakai class dark, tetapi CSS memakai data-theme"
+            }
+            k = k + 1
+        }
+    }
+    return missing
+}
+
+fn compact_text(t: str, cap: int) -> str {
+    if t.len() <= cap { return t }
+    return t.slice(0, cap) + "\n...(pesan panjang dipotong; file sudah tersimpan di disk)"
+}
+
+fn cap_message(m: Json, cap: int) -> Json {
+    let c = jstr(m, "content")
+    if c.len() <= cap { return m }
+    let n = json.parse_or(json.encode(m), json.object())
+    json.set_str(n, "content", c.slice(0, cap) + "\n...[dipotong agar muat di provider]")
+    return n
+}
+
+fn trim_history(msgs: Json, max_chars: int) -> Json {
+    if json.encode(msgs).len() <= max_chars { return msgs }
+    let items = json.get_list(msgs, "")
+    if items.len() == 0 { return msgs }
+    let out = json.list()
+    let sys_cap = if max_chars > 8000 { 5000 } else { 3200 }
+    let sys = cap_message(items[0], sys_cap)
+    json.push(out, sys)
+    let note = chat_msg("user", "Riwayat percakapan dipangkas agar muat di provider. File yang sudah ditulis tetap ada di disk; baca ulang dengan read_file bila perlu.")
+    json.push(out, note)
+    let mut used = json.encode(sys).len() + json.encode(note).len()
+    let mut picked: List<Json> = []
+    let mut i = items.len() - 1
+    while i >= 1 {
+        let m = cap_message(items[i], 16000)
+        let size = json.encode(m).len()
+        if used + size > max_chars {
+            if picked.len() == 0 {
+                let room = max_chars - used - 120
+                let small = cap_message(items[i], if room > 200 { room } else { 200 })
+                picked.push(small)
+            }
+            break
+        }
+        picked.push(m)
+        used = used + size
+        i = i - 1
+    }
+    let mut j = picked.len() - 1
+    while j >= 0 {
+        json.push(out, picked[j])
+        j = j - 1
+    }
+    return out
+}
+
+fn agent_cancel_marker(id: str) -> str {
+    return CONF_DIR + "/cancel/" + id
+}
+
+fn agent_cancelled(id: str) -> bool {
+    let path = agent_cancel_marker(id)
+    if !fs.exists(path) { return false }
+    let gone = fs.remove(path)
+    return true
+}
+
 fn run_agent(ws: WebSocket, raw: str) -> int {
     let req = json.parse_or(raw, json.object())
     let id = jstr(req, "project").trim()
@@ -1132,11 +1613,14 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
         agent_event(ws, "error", "Model belum tersedia untuk rute ini.")
         return 0
     }
-    agent_event(ws, "status", "Menyusun rencana untuk permintaan ini")
-    let plan = generate_prd(conf, id, prompt)
-    if plan.len() > 0 { agent_event(ws, "prd", plan) }
-    let msgs = json.list()
-    json.push(msgs, chat_msg("system", system_prompt(agent, id, prompt)))
+    if provider != "free" {
+        agent_event(ws, "status", "Menyusun rencana untuk permintaan ini")
+        let plan = generate_prd(conf, id, prompt)
+        if plan.len() > 0 { agent_event(ws, "prd", plan) }
+    }
+    let mut msgs = json.list()
+    let sys = if provider == "free" { system_prompt_free(agent, id, prompt) } else { system_prompt(agent, id, prompt) }
+    json.push(msgs, chat_msg("system", sys))
     json.push(msgs, chat_msg("user", prompt))
     agent_event(ws, "start", "Agen " + agent_label(agent) + " mulai bekerja dengan " + model)
     let mut touched = 0
@@ -1147,25 +1631,53 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
     let mut ditegur = false
     let mut lint_try = 0
     let mut reviewed = false
+    let mut nudge = 0
     let live = CONF_DIR + "/live/" + id + ".txt"
+    let stale = agent_cancelled(id)
     while round < HARD_CAP {
+        if agent_cancelled(id) {
+            let clean = fs.remove(live)
+            touch_project(id, true)
+            agent_event(ws, "done", "Dihentikan. " + touched.to_str() + " file berubah.")
+            return 0
+        }
         agent_event(ws, "status", "Menunggu model (langkah " + (round + 1).to_str() + ")")
         let r0 = fs.write(live, "")
-        let res = chat_complete_stream(conf, msgs, 0, live)
+        let budget = if conf_provider(conf) == "free" { 24000 } else { 52000 }
+        let trimmed = trim_history(msgs, budget)
+        let res = chat_complete_stream(conf, trimmed, 0, live)
         if !jbool(res, "ok") {
             let status = jint(res, "status")
             let raw = jstr(res, "error")
             let short = if raw.len() > 300 { raw.slice(0, 300) + "..." } else { raw }
-            let lambat = raw.lower().contains("timed out") || raw.lower().contains("timeout")
-            if lambat && ulang < 2 {
+            let low = raw.lower()
+            let lambat = low.contains("timed out") || low.contains("timeout")
+            let kosong = raw.contains("jawaban kosong") && status != 413
+            let besar = status == 413 || low.contains("too large") || low.contains("payload")
+            let sibuk = status == 429 || status == 402 || status == 408 || status >= 500
+            if besar && ulang < 2 {
                 ulang = ulang + 1
-                agent_event(ws, "status", "Provider kehabisan waktu, mengulang dengan balasan lebih kecil")
-                json.push(msgs, chat_msg("user", "Balasan sebelumnya melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                agent_event(ws, "status", "Konteks terlalu besar untuk provider, memangkas riwayat lalu mengulang")
+                msgs = trim_history(msgs, 7000)
+                json.push(msgs, chat_msg("user", "Konteks dipangkas. Lanjutkan dari file yang sudah ada di disk; baca ulang file bila perlu, dan tulis satu file per balasan."))
+                continue
+            }
+            if (lambat || kosong || sibuk) && ulang < 6 {
+                ulang = ulang + 1
+                let wait = if status == 429 || status == 402 { 10000 } else { if sibuk { 4000 * ulang } else { 1500 } }
+                agent_event(ws, "status", "Provider belum siap (HTTP " + status.to_str() + "), mencoba lagi dalam " + (wait / 1000).to_str() + " detik")
+                time.sleep_ms(wait)
+                if lambat || kosong {
+                    json.push(msgs, chat_msg("user", "Balasan sebelumnya kosong atau melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                }
                 continue
             }
             let mut hint = ""
             if status == 429 || status == 402 {
                 hint = "Rute gratis sedang dibatasi provider (satu permintaan per beberapa detik, dan agen butuh beberapa langkah). Sambungkan akun lewat tombol di baris agen untuk agen penuh. "
+            }
+            if besar {
+                hint = "Konteks proyek terlalu besar untuk rute gratis. Pilih model lain atau minta agen melanjutkan bertahap. "
             }
             let clean = fs.remove(live)
             agent_event(ws, "error", hint + "Provider menolak permintaan: " + short)
@@ -1174,8 +1686,14 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
             return 0
         }
         let content = jstr(res, "content").trim()
-        json.push(msgs, chat_msg("assistant", content))
+        json.push(msgs, chat_msg("assistant", compact_text(content, 6000)))
         agent_event(ws, "message", content)
+        if agent_cancelled(id) {
+            let clean = fs.remove(live)
+            touch_project(id, true)
+            agent_event(ws, "done", "Dihentikan. " + touched.to_str() + " file berubah.")
+            return 0
+        }
         let run = exec_tools(ws, id, content)
         let count = jint(run, "total")
         let changed = jint(run, "changed")
@@ -1187,6 +1705,16 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
             json.push(msgs, chat_msg("user", "Pemeriksaan otomatis menemukan kesalahan di " + jstr(run, "lint") + ". Baca ulang bagian itu dan tulis ulang file dengan benar. Jangan tinggalkan skrip yang rusak."))
             round = round + 1
             continue
+        }
+        if changed > 0 && lint_try < 2 {
+            let mismatch = ui_consistency(id)
+            if mismatch.len() > 0 {
+                lint_try = lint_try + 1
+                agent_event(ws, "status", "Memeriksa konsistensi id dan class")
+                json.push(msgs, chat_msg("user", "Pemeriksaan otomatis menemukan ketidakcocokan UI: " + mismatch + ". Perbaiki file sekarang agar id dan class antara HTML, CSS, dan JS cocok. Jangan mengaku selesai sebelum cocok."))
+                round = round + 1
+                continue
+            }
         }
         if jbool(run, "ui") && !unslop_read && !ditegur {
             ditegur = true
@@ -1203,8 +1731,32 @@ fn run_agent(ws: WebSocket, raw: str) -> int {
             continue
         }
         if count == 0 {
+            let missing = missing_requested(id, prompt)
+            if missing.len() > 0 {
+                let saved = harvest_code(id, content, missing)
+                if saved > 0 {
+                    touched = touched + saved
+                    agent_event(ws, "status", "Menyimpan " + saved.to_str() + " file dari blok kode balasan")
+                    json.push(msgs, chat_msg("user", "Blok kode sudah disimpan ke disk. Baca ulang file hasil simpan, perbaiki id/class yang tidak cocok, lalu lanjutkan bila ada file yang kurang."))
+                    round = round + 1
+                    continue
+                }
+            }
+            if (touched == 0 || missing.len() > 0) && nudge < 3 {
+                nudge = nudge + 1
+                let target = if missing.len() > 0 { join_paths(missing) } else { "file yang diminta" }
+                agent_event(ws, "status", "Agen belum menulis " + target + ", meminta blok alat")
+                json.push(msgs, chat_msg("user", "File ini belum ada di disk: " + target + ". Tulis sekarang dengan blok alat <tool name=\"write_file\" path=\"path/file.ext\">ISI FILE LENGKAP</tool>. Jangan hanya menjelaskan dan jangan mengaku sudah selesai."))
+                round = round + 1
+                continue
+            }
             touch_project(id, true)
             let clean = fs.remove(live)
+            if missing.len() > 0 {
+                agent_event(ws, "error", "File yang diminta belum dibuat: " + join_paths(missing) + ". Balasan model tidak berisi blok alat atau blok kode yang bisa disimpan.")
+                agent_event(ws, "done", "Berhenti: " + missing.len().to_str() + " file belum dibuat.")
+                return 0
+            }
             agent_event(ws, "done", "Selesai. " + touched.to_str() + " file berubah.")
             return 0
         }
@@ -1325,8 +1877,10 @@ fn candidate_models(c: Json) -> List<str> {
     let saved = jstr(c, "model").trim()
     if p == "free" {
         out.push(if saved.len() > 0 { saved } else { free_model() })
-        out.push("grok-code")
-        out.push("big-pickle")
+        if free_base().contains("opencode.ai") {
+            out.push("grok-code")
+            out.push("big-pickle")
+        }
     } else if p == "nvidia" {
         out.push(if saved.len() > 0 { saved } else { env_or("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct") })
     } else if p == "openrouter" {
@@ -1369,7 +1923,54 @@ fn rate_limited(res: Json) -> bool {
 }
 
 // ------------------------------------------------------------- completion ---
+fn free_gate(url: str) -> void {
+    if !url.contains("pollinations.ai") { return }
+    let now = time.now_ms()
+    let wait = 2000 - (now - free_gate_at)
+    if wait > 0 { time.sleep_ms(wait) }
+    free_gate_at = time.now_ms()
+}
+
+fn messages_prompt(msgs: Json) -> str {
+    let items = json.get_list(msgs, "")
+    let mut out = ""
+    for m in items {
+        let role = jstr(m, "role")
+        let content = jstr(m, "content")
+        if content.len() == 0 { continue }
+        if role == "system" { out = out + "INSTRUKSI SISTEM:\n" + content + "\n\n" }
+        else if role == "assistant" { out = out + "JAWABAN SEBELUMNYA:\n" + content + "\n\n" }
+        else { out = out + "PERMINTAAN:\n" + content + "\n\n" }
+    }
+    return out
+}
+
+// Pollinations free tier still serves the plain text GET route when the
+// OpenAI-compatible POST route asks for payment. Keep this fallback small.
+fn pollinations_get(msgs: Json) -> Json {
+    let compact = trim_history(msgs, 6000)
+    let prompt = messages_prompt(compact)
+    let url = "https://text.pollinations.ai/" + url_encode(prompt) + "?model=openai"
+    match http.get(url, auth_headers("")) {
+        ok(r) => {
+            let code = r.status()
+            let text = r.text().trim()
+            let out = json.object()
+            json.set_int(out, "status", code)
+            if code == 200 && text.len() > 0 {
+                json.set_bool(out, "ok", true)
+                json.set_str(out, "content", text)
+            } else {
+                json.set_str(out, "error", "HTTP " + code.to_str() + ": " + compact_text(text, 200))
+            }
+            return out
+        },
+        err(e) => { return err_json(e) }
+    }
+}
+
 fn call_chat_url(url: str, key: str, model: str, msgs: Json, max_tokens: int) -> Json {
+    free_gate(url)
     let out = json.object()
     json.set_str(out, "model", model)
     let body = json.object()
@@ -1405,6 +2006,16 @@ fn call_chat_url(url: str, key: str, model: str, msgs: Json, max_tokens: int) ->
                 let text = r.text()
                 let short = if text.len() > 400 { text.slice(0, 400) } else { text }
                 json.set_str(out, "error", "HTTP " + status.to_str() + ": " + short)
+                if url.contains("pollinations.ai") && (status == 402 || status == 429 || status == 413 || status >= 500) {
+                    let alt = pollinations_get(msgs)
+                    if jbool(alt, "ok") {
+                        json.set_bool(out, "ok", true)
+                        json.set_str(out, "content", jstr(alt, "content"))
+                        json.set_int(out, "status", 200)
+                        json.set_str(out, "model", model + "-get")
+                        json.set_str(out, "provider", "free-get")
+                    }
+                }
             }
         },
         err(e) => {
@@ -1453,6 +2064,7 @@ fn sse_deltas(raw: str) -> str {
 }
 
 fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: int, live: str) -> Json {
+    free_gate(url)
     let out = json.object()
     json.set_str(out, "model", model)
     let body = json.object()
@@ -1467,7 +2079,9 @@ fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: 
     }
     let headers = auth_headers(key)
     sse_tail = ""
-    let posted = http.stream_post(url, json.encode(body), headers, |chunk: str| {
+    let payload = json.encode(body)
+    fs.append_text("/tmp/agent-debug.log", url + " bytes=" + payload.len().to_str() + "\n")
+    let posted = http.stream_post(url, payload, headers, |chunk: str| {
         let piece = sse_deltas(chunk)
         if piece.len() > 0 && live.len() > 0 { fs.append_text(live, piece) }
         true
@@ -1478,6 +2092,7 @@ fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: 
             return out
         },
         ok(code) => {
+            fs.append_text("/tmp/agent-debug.log", "status=" + code.to_str() + "\n")
             json.set_int(out, "status", code)
         }
     }
@@ -1487,8 +2102,30 @@ fn call_chat_stream_url(url: str, key: str, model: str, msgs: Json, max_tokens: 
         json.set_str(out, "content", content)
         return out
     }
-    json.set_str(out, "error", "Model mengembalikan jawaban kosong")
+    let code = jint(out, "status")
+    if url.contains("pollinations.ai") && (code == 402 || code == 429 || code == 413 || code >= 500) {
+        let alt = pollinations_get(msgs)
+        if jbool(alt, "ok") {
+            let text = jstr(alt, "content")
+            if live.len() > 0 { fs.append_text(live, text) }
+            json.set_bool(out, "ok", true)
+            json.set_str(out, "content", text)
+            json.set_int(out, "status", 200)
+            json.set_str(out, "model", model + "-get")
+            json.set_str(out, "provider", "free-get")
+            return out
+        }
+    }
+    let mut why = "Model mengembalikan jawaban kosong (HTTP " + code.to_str() + ")"
+    if code == 429 || code == 402 { why = "Rute gratis sedang dibatasi provider (HTTP " + code.to_str() + ")" }
+    if code == 413 { why = "Permintaan terlalu besar untuk provider ini (HTTP 413). Ringkas konteks atau pilih model lain." }
+    json.set_str(out, "error", why)
     return out
+}
+
+fn chat_endpoint(base: str) -> str {
+    if base.contains("text.pollinations.ai") { return base }
+    return base + "/chat/completions"
 }
 
 fn chat_complete_stream(c: Json, msgs: Json, max_tokens: int, live: str) -> Json {
@@ -1500,12 +2137,24 @@ fn chat_complete_stream(c: Json, msgs: Json, max_tokens: int, live: str) -> Json
     if models.len() == 0 { return err_json("Model belum dipilih") }
     let mut last = err_json("Model tidak menjawab")
     for m in models {
-        let res = call_chat_stream_url(base + "/chat/completions", key, m, msgs, max_tokens, live)
+        let res = call_chat_stream_url(chat_endpoint(base), key, m, msgs, max_tokens, live)
         if jbool(res, "ok") {
             json.set_str(res, "provider", conf_provider(c))
             return res
         }
         last = res
+    }
+    // Streaming can come back with nothing even on a healthy provider. Ask
+    // once more without streaming before demoting the run to a fallback.
+    if jstr(last, "error").contains("jawaban kosong") {
+        for m in models {
+            let res = call_chat_url(chat_endpoint(base), key, m, msgs, max_tokens)
+            if jbool(res, "ok") {
+                json.set_str(res, "provider", conf_provider(c))
+                return res
+            }
+            last = res
+        }
     }
     if conf_provider(c) == "free" {
         for pair in free_fallbacks() {
@@ -1519,17 +2168,9 @@ fn chat_complete_stream(c: Json, msgs: Json, max_tokens: int, live: str) -> Json
             last = res
         }
     }
-    // Streaming can come back with nothing even on a healthy provider. Ask
-    // once more without streaming before failing the whole run.
-    if jstr(last, "error").contains("jawaban kosong") {
-        for m in models {
-            let res = call_chat_url(base + "/chat/completions", key, m, msgs, max_tokens)
-            if jbool(res, "ok") {
-                json.set_str(res, "provider", conf_provider(c))
-                return res
-            }
-            last = res
-        }
+    let etext = jstr(last, "error")
+    if etext.contains("HTTP 401") || etext.contains("HTTP 403") {
+        json.set_str(last, "error", "Kunci API model ini belum diatur atau ditolak. Pilih Auto Free, atau isi kunci di Pengaturan. " + etext)
     }
     return last
 }
@@ -1543,7 +2184,7 @@ fn chat_complete(c: Json, msgs: Json, max_tokens: int) -> Json {
     if models.len() == 0 { return err_json("Model belum dipilih") }
     let mut last = err_json("Model tidak menjawab")
     for m in models {
-        let res = call_chat(base, key, m, msgs, max_tokens)
+        let res = call_chat_url(chat_endpoint(base), key, m, msgs, max_tokens)
         if jbool(res, "ok") {
             json.set_str(res, "provider", conf_provider(c))
             return res
@@ -1561,6 +2202,10 @@ fn chat_complete(c: Json, msgs: Json, max_tokens: int) -> Json {
             }
             last = res
         }
+    }
+    let etext = jstr(last, "error")
+    if etext.contains("HTTP 401") || etext.contains("HTTP 403") {
+        json.set_str(last, "error", "Kunci API model ini belum diatur atau ditolak. Pilih Auto Free, atau isi kunci di Pengaturan. " + etext)
     }
     return last
 }
@@ -1641,6 +2286,8 @@ fn nvidia_complete(msgs: Json, max_tokens: int) -> Json {
 
 // ----------------------------------------------------------------- search ---
 let mut last_search_engine: str = ""
+let mut research_rate: List<Json> = []
+let mut research_cache: List<Json> = []
 
 fn url_encode(s: str) -> str {
     let mut out = s.trim()
@@ -2570,12 +3217,14 @@ fn h_research(req: Request) -> Response {
     let body = body_json(req)
     let question = jstr(body, "question").trim()
     if question.len() == 0 { return fail(400, "no_question", "Tulis pertanyaan dulu") }
-    let quota = research_quota(jstr(body, "license_token").trim())
-    if !jbool(quota, "ok") {
-        if jstr(quota, "reason") == "quota" {
-            return fail(429, "quota", "Kuota Exelyn Research hari ini habis (20 pesan per lisensi)")
-        }
+    let token = jstr(body, "license_token").trim()
+    let access = research_access(token)
+    if !jbool(access, "ok") {
         return fail(401, "no_license", "Aktivasi lisensi dulu untuk memakai Exelyn Research")
+    }
+    let rate = research_rate_ok(research_rate_key(token, request_ip(req)))
+    if !jbool(rate, "ok") {
+        return fail(429, "rate_limited", "Terlalu banyak permintaan riset. Tunggu sebentar lalu coba lagi.")
     }
     let history = json.get_list(body, "messages")
     let mut searched = jbool(body, "search")
@@ -2589,8 +3238,30 @@ fn h_research(req: Request) -> Response {
     }
     let msgs = json.list()
     json.push(msgs, chat_msg("system", research_system(searched, found)))
-    append_history(msgs, history)
+    let project_id = jstr(body, "project").trim()
+    let hits = project_hits(project_id, question, 9000)
+    let mut context = hits
+    if hits.len() > 0 {
+        json.push(msgs, chat_msg("system", hits + "\nAbaikan jawaban lama yang bertentangan; kutipan di atas adalah sumber kebenaran."))
+    } else {
+        append_history(msgs, history)
+        context = project_brief(project_id, 8000)
+        if context.len() > 0 { json.push(msgs, chat_msg("system", context)) }
+    }
     json.push(msgs, chat_msg("user", question))
+    let ckey = research_cache_key(project_id, question, context + sources_json(found))
+    let cached = research_cache_get(ckey)
+    if json.len(cached) > 0 {
+        let o = json.object()
+        json.set_str(o, "answer", jstr(cached, "answer"))
+        json.set_str(o, "model", jstr(cached, "model"))
+        json.set_str(o, "provider", "cache")
+        json.set_bool(o, "searched", jbool(cached, "searched"))
+        json.set_str(o, "search_engine", jstr(cached, "search_engine"))
+        json.set_bool(o, "cached", true)
+        let encoded = json.encode(o)
+        return ok_json(encoded.slice(0, encoded.len() - 1) + r#","sources":"# + sources_json(found) + "}")
+    }
     let mut res = err_json("Model riset belum menjawab")
     if nvidia_key().len() > 0 {
         res = nvidia_complete(msgs, 1400)
@@ -2606,6 +3277,17 @@ fn h_research(req: Request) -> Response {
         }
     }
     if !jbool(res, "ok") {
+        let low = jstr(res, "error").lower()
+        if low.contains("413") || low.contains("too large") || low.contains("payload") {
+            let lean = json.list()
+            json.push(lean, chat_msg("system", research_system(searched, found)))
+            append_history(lean, history)
+            json.push(lean, chat_msg("user", question))
+            let retry = chat_complete(load_conf(), lean, 1400)
+            if jbool(retry, "ok") { json.set_str(retry, "provider", "free (lean)"); res = retry }
+        }
+    }
+    if !jbool(res, "ok") {
         let raw = jstr(res, "error")
         let low = raw.lower()
         let limited = raw.contains("402") || raw.contains("429") || low.contains("free limit") || low.contains("free usage limit")
@@ -2614,12 +3296,14 @@ fn h_research(req: Request) -> Response {
         }
         return fail(502, "research_failed", raw)
     }
+    research_cache_put(ckey, res, searched, engine_name)
     let o = json.object()
     json.set_str(o, "answer", jstr(res, "content"))
     json.set_str(o, "model", jstr(res, "model"))
     json.set_str(o, "provider", jstr(res, "provider"))
     json.set_bool(o, "searched", searched)
     json.set_str(o, "search_engine", engine_name)
+    json.set_bool(o, "cached", false)
     let encoded = json.encode(o)
     return ok_json(encoded.slice(0, encoded.len() - 1) + r#","sources":"# + sources_json(found) + "}")
 }
@@ -2685,16 +3369,17 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
         rs_event(ws, "error", "Tulis pertanyaan dulu")
         return 0
     }
-    let quota = research_quota(jstr(req, "license_token").trim())
-    if !jbool(quota, "ok") {
-        if jstr(quota, "reason") == "quota" {
-            rs_event(ws, "error", "Kuota Exelyn Research hari ini habis (20 pesan per lisensi). Besok aktif lagi.")
-        } else {
-            rs_event(ws, "error", "Aktivasi lisensi dulu untuk memakai Exelyn Research.")
-        }
+    let token = jstr(req, "license_token").trim()
+    let access = research_access(token)
+    if !jbool(access, "ok") {
+        rs_event(ws, "error", "Aktivasi lisensi dulu untuk memakai Exelyn Research.")
         return 0
     }
-    rs_event(ws, "status", "Kuota riset hari ini " + jint(quota, "used").to_str() + "/20")
+    let rate = research_rate_ok(research_rate_key(token, ""))
+    if !jbool(rate, "ok") {
+        rs_event(ws, "error", "Terlalu banyak permintaan riset. Tunggu sebentar lalu coba lagi.")
+        return 0
+    }
     let history = json.get_list(req, "messages")
     let mut searched = jbool(req, "search")
     if !searched { searched = wants_search(question) }
@@ -2708,7 +3393,16 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
     }
     let msgs = json.list()
     json.push(msgs, chat_msg("system", research_system(searched, found)))
-    append_history(msgs, history)
+    let project_id = jstr(req, "project").trim()
+    let hits = project_hits(project_id, question, 9000)
+    let mut context = hits
+    if hits.len() > 0 {
+        json.push(msgs, chat_msg("system", hits + "\nAbaikan jawaban lama yang bertentangan; kutipan di atas adalah sumber kebenaran."))
+    } else {
+        append_history(msgs, history)
+        context = project_brief(project_id, 8000)
+        if context.len() > 0 { json.push(msgs, chat_msg("system", context)) }
+    }
     json.push(msgs, chat_msg("user", question))
 
     let meta = json.object()
@@ -2717,6 +3411,23 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
     json.set_bool(meta, "searched", searched)
     json.set_str(meta, "search_engine", engine_name)
     ws.send(json.encode(meta))
+    let ckey = research_cache_key(project_id, question, context + sources_json(found))
+    let cached = research_cache_get(ckey)
+    if json.len(cached) > 0 {
+        let ev = json.object()
+        json.set_str(ev, "t", "delta")
+        json.set_str(ev, "text", jstr(cached, "answer"))
+        ws.send(json.encode(ev))
+        let done = json.object()
+        json.set_str(done, "t", "done")
+        json.set_str(done, "text", jstr(cached, "answer"))
+        json.set_str(done, "model", jstr(cached, "model"))
+        json.set_str(done, "provider", "cache")
+        json.set_bool(done, "searched", jbool(cached, "searched"))
+        json.set_str(done, "search_engine", jstr(cached, "search_engine"))
+        ws.send(json.encode(done))
+        return 0
+    }
     rs_event(ws, "status", "Menulis jawaban…")
 
     rs_buf = ""
@@ -2777,6 +3488,17 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
             }
         }
         if !jbool(res, "ok") {
+            let low = jstr(res, "error").lower()
+            if low.contains("413") || low.contains("too large") || low.contains("payload") {
+                let lean = json.list()
+                json.push(lean, chat_msg("system", research_system(searched, found)))
+                append_history(lean, history)
+                json.push(lean, chat_msg("user", question))
+                let retry = chat_complete(load_conf(), lean, 1200)
+                if jbool(retry, "ok") { res = retry }
+            }
+        }
+        if !jbool(res, "ok") {
             rs_event(ws, "error", jstr(res, "error"))
             return 0
         }
@@ -2789,6 +3511,11 @@ fn run_research_stream(ws: WebSocket, raw: str) -> int {
         json.set_str(ev, "text", content)
         ws.send(json.encode(ev))
     }
+    let cres = json.object()
+    json.set_str(cres, "content", rs_text)
+    json.set_str(cres, "model", model)
+    json.set_str(cres, "provider", provider)
+    research_cache_put(ckey, cres, searched, engine_name)
     let done = json.object()
     json.set_str(done, "t", "done")
     json.set_str(done, "text", rs_text)
@@ -3158,6 +3885,8 @@ fn model_entry(id: str, name: str, provider: str, model: str, base: str, is_free
     json.set_bool(o, "is_free", is_free)
     json.set_str(o, "badge", if is_free { "FREE" } else { "PRO" })
     json.set_str(o, "description", desc)
+    json.set_bool(o, "ready", true)
+    json.set_bool(o, "needs_key", false)
     return o
 }
 
@@ -3215,12 +3944,21 @@ fn route_conf(c0: Json, pick: str, agent: str) -> Json {
     return c
 }
 
+fn model_ready(e: Json, c: Json) -> bool {
+    let p = jstr(e, "provider")
+    if p == "free" || p == "custom" || p == "opencode" { return true }
+    return key_for_provider(p, c).len() > 0
+}
+
 fn h_models(req: Request) -> Response {
     let c = load_conf()
     let free = json.list()
     let paid = json.list()
     let flat = json.list()
     for e in model_registry() {
+        let ready = model_ready(e, c)
+        json.set_bool(e, "ready", ready)
+        json.set_bool(e, "needs_key", !ready)
         json.push(flat, e)
         if jbool(e, "is_free") { json.push(free, e) } else { json.push(paid, e) }
     }
@@ -3238,7 +3976,12 @@ fn h_models(req: Request) -> Response {
     let o = json.object()
     json.set(o, "groups", groups)
     json.set(o, "models", flat)
-    json.set_str(o, "preferred", jstr(c, "preferred_model"))
+    let mut preferred = jstr(c, "preferred_model")
+    if preferred.len() > 0 {
+        let picked = registry_find(preferred)
+        if json.len(picked) > 0 && !model_ready(picked, c) { preferred = "free-auto" }
+    }
+    json.set_str(o, "preferred", preferred)
     return ok_json(json.encode(o))
 }
 
@@ -3796,9 +4539,10 @@ fn exec_tools_room(project: str, user: str, agent: str, content: str) -> Json {
         let body = after.slice(gt + 1, close)
         let name = attr(head, "name")
         let path = attr(head, "path")
+        let safe_path = clean_tool_path(root, path)
         let writes = name != "read_file" && name != "list_dir" && name != "read_skill"
         let mut locked = true
-        if writes { locked = lock_acquire(project, path, agent, user) }
+        if writes { locked = lock_acquire(project, safe_path, agent, user) }
         let res = if locked {
             run_tool(root, name, path, body)
         } else {
@@ -3809,7 +4553,7 @@ fn exec_tools_room(project: str, user: str, agent: str, content: str) -> Json {
             json.set_str(refused, "detail", "File sedang dikunci agen lain, menunggu terlalu lama")
             refused
         }
-        if writes && locked { lock_release(project, path) }
+        if writes && locked { lock_release(project, safe_path) }
         let ev = json.object()
         json.set_str(ev, "name", name)
         json.set_str(ev, "path", path)
@@ -3820,7 +4564,7 @@ fn exec_tools_room(project: str, user: str, agent: str, content: str) -> Json {
         total = total + 1
         if jbool(res, "ok") {
             count = count + 1
-            if writes { changed = changed + 1 }
+            if jbool(res, "changed") { changed = changed + 1 }
         }
         rest = after.slice(close + 7, after.len())
     }
@@ -4064,16 +4808,19 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
     room_msg_label(msg_id, model)
     let events = json.list()
     let ask = room_ask(rid, msg_id, project, user, prompt, room_msg_content(msg_id))
-    let plan = generate_prd(conf, project, ask)
-    if plan.len() > 0 {
-        let ev = json.object()
-        json.set_str(ev, "kind", "prd")
-        json.set_str(ev, "text", plan)
-        json.set_int(ev, "at", time.now_ms())
-        json.push(events, ev)
+    if conf_provider(conf) != "free" {
+        let plan = generate_prd(conf, project, ask)
+        if plan.len() > 0 {
+            let ev = json.object()
+            json.set_str(ev, "kind", "prd")
+            json.set_str(ev, "text", plan)
+            json.set_int(ev, "at", time.now_ms())
+            json.push(events, ev)
+        }
     }
-    let msgs = json.list()
-    json.push(msgs, chat_msg("system", system_prompt(agent, project, prompt)))
+    let mut msgs = json.list()
+    let sys = if conf_provider(conf) == "free" { system_prompt_free(agent, project, prompt) } else { system_prompt(agent, project, prompt) }
+    json.push(msgs, chat_msg("system", sys))
     json.push(msgs, chat_msg("user", ask))
     let mut content = ""
     let mut thinking = "Menyiapkan " + agent_label(agent) + " dengan " + model
@@ -4095,16 +4842,35 @@ fn run_room_agent(rid: str, msg_id: str, qid: str, project: str, user: str, agen
         thinking = "Langkah " + (round + 1).to_str() + " · menunggu " + model
         room_msg_update(msg_id, content, "streaming", thinking, events)
         let r0 = fs.write(live, "")
-        let res = chat_complete_stream(conf, msgs, 0, live)
+        let budget = if conf_provider(conf) == "free" { 24000 } else { 40000 }
+        let trimmed = trim_history(msgs, budget)
+        let res = chat_complete_stream(conf, trimmed, 0, live)
         if !jbool(res, "ok") {
             let raw = jstr(res, "error")
             let short = if raw.len() > 240 { raw.slice(0, 240) + "..." } else { raw }
-            let lambat = raw.lower().contains("timed out") || raw.lower().contains("timeout")
-            if lambat && ulang < 2 {
+            let status = jint(res, "status")
+            let low = raw.lower()
+            let lambat = low.contains("timed out") || low.contains("timeout")
+            let kosong = raw.contains("jawaban kosong") && status != 413
+            let besar = status == 413 || low.contains("too large") || low.contains("payload")
+            let sibuk = status == 429 || status == 402 || status == 408 || status >= 500
+            if besar && ulang < 2 {
                 ulang = ulang + 1
-                thinking = "Provider kehabisan waktu, mengulang dengan balasan lebih kecil"
+                thinking = "Konteks terlalu besar, memangkas riwayat lalu mengulang"
                 room_msg_update(msg_id, content, "streaming", thinking, events)
-                json.push(msgs, chat_msg("user", "Balasan sebelumnya melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                msgs = trim_history(msgs, 7000)
+                json.push(msgs, chat_msg("user", "Konteks dipangkas. Lanjutkan dari file yang sudah ada di disk; baca ulang file bila perlu, dan tulis satu file per balasan."))
+                continue
+            }
+            if (lambat || kosong || sibuk) && ulang < 6 {
+                ulang = ulang + 1
+                let wait = if status == 429 || status == 402 { 10000 } else { if sibuk { 4000 * ulang } else { 1500 } }
+                thinking = "Provider belum siap (HTTP " + status.to_str() + "), mencoba lagi dalam " + (wait / 1000).to_str() + " detik"
+                room_msg_update(msg_id, content, "streaming", thinking, events)
+                time.sleep_ms(wait)
+                if lambat || kosong {
+                    json.push(msgs, chat_msg("user", "Balasan sebelumnya kosong atau melewati batas waktu provider. Tulis lebih ringkas: satu file per balasan, dan pecah file besar menjadi beberapa bagian."))
+                }
                 continue
             }
             thinking = "Berhenti: " + short
@@ -5103,44 +5869,16 @@ fn h_certificate(req: Request) -> Response {
     }
 }
 
-fn research_quota(token: str) -> Json {
+fn research_access(token: str) -> Json {
     let o = json.object()
     json.set_bool(o, "ok", true)
-    json.set_int(o, "used", 0)
-    json.set_int(o, "limit", 20)
     match lic_db() {
         ok(d) => {
             let lic = lic_valid(d, token)
             if json.len(lic) == 0 {
                 json.set_bool(o, "ok", false)
                 json.set_str(o, "reason", "no_license")
-                return o
             }
-            let day = time.iso8601(time.now_ms()).slice(0, 10)
-            let code = jstr(lic, "code")
-            let mut row = json.object()
-            for item in db.all(d, "license_usage") {
-                if jstr(item, "code") == code && jstr(item, "day") == day { row = item }
-            }
-            let used = jint(row, "count")
-            if used >= 20 {
-                json.set_bool(o, "ok", false)
-                json.set_str(o, "reason", "quota")
-                json.set_int(o, "used", used)
-                return o
-            }
-            if json.len(row) == 0 {
-                let doc = json.object()
-                json.set_str(doc, "code", code)
-                json.set_str(doc, "day", day)
-                json.set_int(doc, "count", 1)
-                db.insert(d, "license_usage", doc)
-            } else {
-                json.set_int(row, "count", used + 1)
-                db.update(d, "license_usage", jstr(row, "id"), row)
-            }
-            db.flush(d)
-            json.set_int(o, "used", used + 1)
             return o
         },
         err(e) => {
@@ -5149,6 +5887,73 @@ fn research_quota(token: str) -> Json {
             return o
         }
     }
+}
+
+fn research_rate_ok(key: str) -> Json {
+    let o = json.object()
+    let now = time.now_ms()
+    let per_min = env_or("EXFLOW_RESEARCH_RATE_PER_MIN", "8").to_int()
+    let per_hour = env_or("EXFLOW_RESEARCH_RATE_PER_HOUR", "80").to_int()
+    let mut keep: List<Json> = []
+    for item in research_rate {
+        if now - jint(item, "at") < 3600000 { keep.push(item) }
+    }
+    research_rate = keep
+    let mut minute = 0
+    let mut hour = 0
+    for item in research_rate {
+        if jstr(item, "key") == key {
+            hour = hour + 1
+            if now - jint(item, "at") < 60000 { minute = minute + 1 }
+        }
+    }
+    if minute >= per_min || hour >= per_hour {
+        json.set_bool(o, "ok", false)
+        json.set_str(o, "reason", "rate")
+        json.set_int(o, "retry_after", 60)
+        return o
+    }
+    let doc = json.object()
+    json.set_str(doc, "key", key)
+    json.set_int(doc, "at", now)
+    research_rate.push(doc)
+    json.set_bool(o, "ok", true)
+    return o
+}
+
+fn research_rate_key(token: str, ip: str) -> str {
+    return crypto.sha256(token + "|" + ip)
+}
+
+fn request_ip(req: Request) -> str {
+    let fwd = req.header("x-forwarded-for").trim()
+    if fwd.len() > 0 { return fwd.split(",")[0].trim() }
+    return req.header("x-real-ip").trim()
+}
+
+fn research_cache_key(project_id: str, question: str, context: str) -> str {
+    return crypto.sha256(project_id + "\n" + question + "\n" + context)
+}
+
+fn research_cache_get(key: str) -> Json {
+    let now = time.now_ms()
+    for item in research_cache {
+        if jstr(item, "key") == key && now - jint(item, "at") < 600000 { return item }
+    }
+    return json.object()
+}
+
+fn research_cache_put(key: str, res: Json, searched: bool, engine: str) -> void {
+    if research_cache.len() >= 60 { research_cache = [] }
+    let doc = json.object()
+    json.set_str(doc, "key", key)
+    json.set_str(doc, "answer", jstr(res, "content"))
+    json.set_str(doc, "model", jstr(res, "model"))
+    json.set_str(doc, "provider", jstr(res, "provider"))
+    json.set_bool(doc, "searched", searched)
+    json.set_str(doc, "search_engine", engine)
+    json.set_int(doc, "at", time.now_ms())
+    research_cache.push(doc)
 }
 
 // ------------------------------------------------------------------ main ---
@@ -5212,6 +6017,7 @@ fn main() -> int {
     srv.get("/oauth/agent/:agent/callback", h_agent_oauth_callback)
     srv.get("/api/update/check", h_update_check)
     srv.get("/api/agent/live", h_agent_live)
+    srv.post("/api/agent/cancel", h_agent_cancel)
     srv.post("/api/rooms", h_room_create)
     srv.post("/api/rooms/join", h_room_join)
     srv.get("/api/rooms", h_room_list)

@@ -153,6 +153,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<string[]>([]);
 
   const socketRef = useRef<WebSocket | null>(null);
+  const stopRef = useRef(false);
   const runRef = useRef<RunState | null>(null);
   const loadedFor = useRef<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -251,6 +252,16 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
       setHealth({ ok: false, projects: 0, engine: '' });
     }
   }, []);
+
+  const agentRunning = run !== null;
+  useEffect(() => {
+    if (!agentRunning) return;
+    const id = window.setInterval(() => {
+      void refresh();
+      void refreshTree();
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [agentRunning, refresh, refreshTree]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -619,10 +630,17 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
   );
 
   const stopRun = useCallback(() => {
+    stopRef.current = true;
+    if (mode !== 'exelyn' && selectedId) {
+      void api.post('/agent/cancel', { project: selectedId }).catch(() => undefined);
+    }
     socketRef.current?.close();
     socketRef.current = null;
+    setStreaming(false);
     pushRun(null);
-  }, [pushRun]);
+    append({ role: 'system', text: 'Dihentikan oleh pengguna.' });
+    notify('Dihentikan');
+  }, [mode, selectedId, notify, pushRun, append]);
 
   const clearChat = useCallback(() => {
     setMessages([]);
@@ -642,6 +660,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         notify('Mode perawatan aktif');
         return;
       }
+      stopRef.current = false;
       if (mode === 'exelyn') {
         const history = messages
           .filter((item) => item.role === 'user' || item.role === 'agent')
@@ -672,6 +691,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
         let settled = false;
         let gotDelta = false;
+        let lastWsError = '';
         const socket = new WebSocket(researchSocketUrl());
         socketRef.current = socket;
 
@@ -683,7 +703,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         };
 
         const restFallback = async () => {
-          if (settled) return;
+          if (settled || stopRef.current) return;
           settled = true;
           try {
             socket.close();
@@ -691,7 +711,12 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             /* already closed */
           }
           try {
-            const res = await api.post<ResearchReply>('/research', { question: text, messages: history });
+            const res = await api.post<ResearchReply>('/research', {
+              question: text,
+              messages: history,
+              project: selectedId,
+              license_token: licenseToken(),
+            });
             const patch = {
               text: res.answer,
               sources: res.sources,
@@ -700,7 +725,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             if (reply) patchReply(patch);
             else startReply(patch);
           } catch (err) {
-            append({ role: 'system', text: errorText(err) });
+            append({ role: 'system', text: lastWsError || errorText(err) });
           }
           setStreaming(false);
           pushRun(null);
@@ -708,7 +733,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
         socket.onopen = () => {
           setStreaming(true);
-          socket.send(JSON.stringify({ question: text, messages: history, license_token: licenseToken() }));
+          socket.send(JSON.stringify({ question: text, messages: history, project: selectedId, license_token: licenseToken() }));
         };
 
         socket.onmessage = (event) => {
@@ -743,6 +768,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (data.t === 'error') {
+            lastWsError = data.text ?? '';
             if (gotDelta) {
               patchReply({ meta: data.text ?? 'Koneksi terputus' });
               finish();
@@ -754,6 +780,10 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
 
         socket.onerror = () => void restFallback();
         socket.onclose = () => {
+          if (stopRef.current) {
+            finish();
+            return;
+          }
           if (!settled) void restFallback();
         };
         return;
@@ -762,7 +792,7 @@ export function ExFlowProvider({ children }: { children: ReactNode }) {
         notify('Pilih proyek dulu');
         return;
       }
-      if (!settings.has_key && session?.mode !== 'free') {
+      if (session && !settings.has_key && session.mode !== 'free') {
         notify('Hubungkan akun atau pakai mode gratis dulu');
         return;
       }

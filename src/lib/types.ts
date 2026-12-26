@@ -66,6 +66,8 @@ export type ModelEntry = {
   is_free: boolean;
   badge: 'FREE' | 'PRO';
   description: string;
+  ready?: boolean;
+  needs_key?: boolean;
 };
 
 export type ModelGroup = { id: 'free' | 'paid'; label: string; models: ModelEntry[] };

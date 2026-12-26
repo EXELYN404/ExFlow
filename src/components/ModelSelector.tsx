@@ -101,9 +101,14 @@ export function ModelSelector({
                       <span className="flex items-center gap-1.5">
                         <span className="truncate text-[12px] font-semibold text-ink">{model.name}</span>
                         {model.is_free && <FreeBadge small />}
+                        {model.needs_key && (
+                          <span className="shrink-0 rounded-full bg-warn/15 px-1.5 py-[1px] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-warn">
+                            Butuh kunci
+                          </span>
+                        )}
                       </span>
                       <span className="mt-0.5 block truncate text-[10px] text-muted">
-                        {providerLabel(model.provider)} · {model.description}
+                        {providerLabel(model.provider)} · {model.needs_key ? 'Isi kunci di Pengaturan dulu' : model.description}
                       </span>
                     </span>
                     {active && <Check size={14} className="shrink-0 text-ink" />}

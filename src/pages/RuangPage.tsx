@@ -11,19 +11,21 @@ import {
   Hash,
   Lock,
   Radio,
+  QrCode,
   RefreshCw,
   Users,
   X,
   Clock,
 } from 'lucide-react';
 import { api, getHostBase, isTauri, lanAddress, localApi, setHostBase } from '../lib/api';
-import { collectProjectFiles, publishSite } from '../lib/cloud';
+import { cloudEnabled, collectProjectFiles, publishSite } from '../lib/cloud';
 import { DocumentCard } from '../components/DocumentCard';
 import { parseDocuments } from '../lib/documents';
 import { useExFlow } from '../lib/store';
 import { FreeBadge, ModelSelector } from '../components/ModelSelector';
 import { CodeViewer, TaskBoard } from '../components/RoomPanels';
 import { RichText } from '../components/Code';
+import { QRCodeSVG } from 'qrcode.react';
 import { Segmented, Sheet } from '../components/Ui';
 import { AgentLogo } from '../components/Logos';
 import { AGENTS } from '../data/agents';
@@ -262,12 +264,18 @@ export function RuangPage() {
   const { projects, selected, modelGroups, preferredModel, pickModel } = useExFlow();
   const [identity, setIdentity] = useState<Identity | null>(loadIdentity);
   const [hostBase, setHostBaseState] = useState(() => getHostBase());
-  const [hostDraft, setHostDraft] = useState(() => getHostBase());
+  const [hostDraft, setHostDraft] = useState(() => {
+    const host = new URLSearchParams(window.location.search).get('host')?.trim();
+    return host || getHostBase();
+  });
   const [nameDraft, setNameDraft] = useState('');
   const [roomId, setRoomId] = useState<string>(() => localStorage.getItem(ROOM_KEY) || '');
   const [data, setData] = useState<RoomPayload | null>(null);
   const [error, setError] = useState('');
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(() => {
+    const room = new URLSearchParams(window.location.search).get('room')?.trim();
+    return room ? room.toUpperCase() : '';
+  });
   const [mode, setMode] = useState<'lan' | 'tunnel'>('lan');
   const [projectId, setProjectId] = useState(selected?.id ?? '');
   const [projectOpen, setProjectOpen] = useState(false);
@@ -283,6 +291,7 @@ export function RuangPage() {
   const [right, setRight] = useState<'preview' | 'code' | 'tasks'>('preview');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
   const scroller = useRef<HTMLDivElement | null>(null);
 
   const target = projects.find((project) => project.id === projectId) ?? selected ?? projects[0] ?? null;
@@ -688,7 +697,8 @@ export function RuangPage() {
                 </button>
               ) : (
                 <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted">
-                  Alamat jaringan belum terbaca. Sambungkan Wi-Fi lalu muat ulang.
+                  Room tetap bisa dibagikan lewat kode undangan atau QR setelah dibuat. Alamat host
+                  hanya perlu diisi bila anggota menjalankan room dari perangkat lain.
                 </p>
               )}
               <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted">
@@ -800,6 +810,11 @@ export function RuangPage() {
     : lan
       ? `http://${lan}:12001/app/index.html`
       : '';
+  const joinUrl = data.public_url
+    ? `${data.public_url.replace(/\/$/, '')}/app/index.html?room=${data.room.invite_code}`
+    : lan
+      ? `http://${lan}:12001/?room=${data.room.invite_code}&host=${lan}:12001`
+      : `${window.location.origin}/?room=${data.room.invite_code}`;
 
   const team = (
     <div className="space-y-3">
@@ -859,13 +874,45 @@ export function RuangPage() {
             {copied === 'link' ? 'Tautan tersalin' : 'Salin tautan publik'}
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setQrOpen(true)}
+          className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-[10px] bg-elevated py-1.5 text-[10px] text-muted"
+        >
+          <QrCode size={10} /> Tampilkan QR undangan
+        </button>
         <p className="mt-1.5 text-[9.5px] leading-relaxed text-silver">
           {data.room.mode === 'tunnel'
             ? 'Mode online: anggota lain membuka tautan ini dari jaringan mana pun.'
             : lan
               ? 'Mode LAN: buka tautan ini dari perangkat lain di Wi-Fi yang sama, lalu masukkan kode undangan.'
-              : 'Mode LAN: alamat jaringan belum terbaca, jadi tautan room belum bisa dibagikan.'}
+              : 'Mode cloud: bagikan kode undangan atau QR. Anggota membuka aplikasi ini lalu memasukkan kode.'}
         </p>
+        <Sheet
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          title="QR undangan"
+          subtitle="Pindai dari perangkat lain, lalu tekan Gabung."
+        >
+          <div className="flex flex-col items-center rounded-[16px] bg-elevated p-4">
+            <div className="rounded-[12px] bg-white p-3">
+              <QRCodeSVG value={joinUrl} size={176} level="M" />
+            </div>
+            <p className="mt-3 font-mono text-[15px] tracking-[0.3em] text-ink">{data.room.invite_code}</p>
+            <button
+              type="button"
+              onClick={() => void copy(joinUrl, 'qr-link')}
+              className="mt-2 w-full rounded-[10px] bg-canvas py-2 text-[10.5px] text-muted"
+            >
+              {copied === 'qr-link' ? 'Tautan tersalin' : 'Salin tautan undangan'}
+            </button>
+            <p className="mt-2 text-center text-[10px] leading-relaxed text-silver">
+              {lan
+                ? 'Pastikan kedua perangkat berada di Wi-Fi yang sama.'
+                : 'Tautan memakai alamat aplikasi ini. Anggota tetap perlu kode undangan.'}
+            </p>
+          </div>
+        </Sheet>
       </div>
 
       <div className="rounded-[16px] bg-surface p-3">
@@ -1052,18 +1099,22 @@ export function RuangPage() {
   );
 
   const magicFix = async () => {
-    if (!identity || !data || !previewError) return;
+    if (!identity || !data || !previewError || !writable) return;
     const text = `Error terdeteksi di Live Preview. Perbaiki lalu jalankan ulang:\n\n${previewError}`;
     setPreviewError('');
     const device = !!getHostBase();
-    const created = await api.post<{ message?: { id?: string } }>(`/rooms/${data.room.id}/agent`, {
-      user_id: identity.id,
-      text,
-      model_id: preferredModel,
-      agent,
-      executor: device ? 'device' : 'host',
-    });
-    if (device && created?.message?.id) runHere(data.room.id, created.message.id, agent, preferredModel);
+    try {
+      const created = await api.post<{ message?: { id?: string } }>(`/rooms/${data.room.id}/agent`, {
+        user_id: identity.id,
+        text,
+        model_id: preferredModel,
+        agent,
+        executor: device ? 'device' : 'host',
+      });
+      if (device && created?.message?.id) runHere(data.room.id, created.message.id, agent, preferredModel);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Gagal memanggil agen');
+    }
   };
 
   const publish = async () => {
@@ -1092,7 +1143,7 @@ export function RuangPage() {
       <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
         {right === 'preview' && (
           <>
-            {previewError && (
+            {previewError && writable && !running && (
               <button
                 type="button"
                 onClick={() => void magicFix()}
@@ -1116,13 +1167,15 @@ export function RuangPage() {
             >
               <RefreshCw size={10} /> Muat ulang
             </button>
-            <button
-              type="button"
-              onClick={() => void publish()}
-              className="mt-1.5 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
-            >
-              Publish ke Web
-            </button>
+            {cloudEnabled() && (
+              <button
+                type="button"
+                onClick={() => void publish()}
+                className="mt-1.5 flex items-center justify-center gap-1.5 rounded-[10px] bg-surface py-1.5 text-[10px] text-muted"
+              >
+                Publish ke Web
+              </button>
+            )}
             {published && (
               <p className="mt-1 truncate text-center text-[9.5px] text-silver">{published}</p>
             )}
