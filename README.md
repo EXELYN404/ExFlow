@@ -6,12 +6,12 @@ WebView Tauri v2, dengan engine Lyn yang berjalan sebagai sidecar native.
 Tidak ada data contoh. Semua proyek adalah folder nyata di perangkat, dan setiap
 tulisan agen berasal dari model yang benar-benar dipanggil lewat API provider.
 
-Versi terbaru: **0.2.8** (versionCode 11).
+Versi terbaru: **0.2.9** (versionCode 12).
 
 ```bash
 # pasang APK rilis terbaru
 gh release download --repo EXELYN404/ExFlow --pattern '*.apk'
-adb install -r ExFlow-0.2.8.apk
+adb install -r ExFlow-0.2.9.apk
 ```
 
 Setiap rilis ditandatangani dengan kunci yang sama, sehingga pembaruan bisa
