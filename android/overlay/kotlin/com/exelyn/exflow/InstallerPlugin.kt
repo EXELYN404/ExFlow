@@ -89,6 +89,13 @@ class InstallerPlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun startSessionInstall(file: File) {
     val installer = activity.packageManager.packageInstaller
+    // A previous cancelled install can leave a session that blocks the next
+    // commit indefinitely. Clear our own stale sessions first.
+    runCatching {
+      installer.mySessions
+        .filter { it.appPackageName == activity.packageName }
+        .forEach { runCatching { installer.abandonSession(it.sessionId) } }
+    }
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
     params.setAppPackageName(activity.packageName)
     val sessionId = installer.createSession(params)

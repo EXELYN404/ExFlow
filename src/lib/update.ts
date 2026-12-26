@@ -72,6 +72,12 @@ export async function downloadApk(
 
 export type InstallResult = { started: boolean; needsPermission: boolean };
 
+/** Stop the sidecar before Android replaces files in the app directory. */
+export async function prepareUpdate(): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('prepare_update');
+}
+
 export async function installApk(path: string): Promise<InstallResult> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<InstallResult>('plugin:installer|install_apk', { path });

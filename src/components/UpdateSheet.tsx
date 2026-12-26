@@ -9,6 +9,7 @@ import {
   installApk,
   noteLines,
   openInstallSettings,
+  prepareUpdate,
   type UpdateInfo,
 } from '../lib/update';
 
@@ -74,6 +75,7 @@ export function UpdateDialog({
   const install = async (path: string) => {
     setStage('installing');
     try {
+      await prepareUpdate();
       const result = await installApk(path);
       if (result.needsPermission) {
         setAsked(true);

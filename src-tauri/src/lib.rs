@@ -509,6 +509,26 @@ async fn fetch_apk(
     verify_apk(path)
 }
 
+/// Stops the engine and tunnel before Android replaces the APK. A running
+/// sidecar can keep the old native library mapped, which makes PackageInstaller
+/// sit at "Memasang..." forever on some devices.
+#[tauri::command]
+fn prepare_update(state: State<'_, EngineState>, tunnel: State<'_, TunnelState>) -> Result<(), String> {
+    if let Some(child) = state.child.lock().unwrap().take() {
+        let _ = child.kill();
+    }
+    if let Some(child) = tunnel.child.lock().unwrap().take() {
+        let _ = child.kill();
+    }
+    for _ in 0..30 {
+        if !engine_up() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 /// Downloads the update APK into the app cache so the system installer can read it.
 /// Retries once, because a single dropped chunk used to surface as an
 /// unparseable package on the phone.
@@ -568,6 +588,7 @@ pub fn run() {
             save_export,
             save_certificate_png,
             save_document_file,
+            prepare_update,
             download_update,
             app_version
         ])
