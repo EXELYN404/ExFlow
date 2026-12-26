@@ -5869,21 +5869,36 @@ fn h_certificate(req: Request) -> Response {
     }
 }
 
+// The Cloudflare license worker signs tokens that the local SQLite store
+// cannot know about. Ask the worker before rejecting a valid remote session.
+fn remote_license_ok(token: str) -> bool {
+    let mut base = io.env("EXFLOW_LICENSE_SERVER_URL").unwrap_or("").trim()
+    if base.len() == 0 || token.len() == 0 { return false }
+    while base.ends_with("/") { base = base.slice(0, base.len() - 1) }
+    let url = base + "/api/license/check?token=" + url_encode(token)
+    match http.get(url, auth_headers("")) {
+        ok(r) => { return r.status() == 200 },
+        err(e) => { return false }
+    }
+}
+
 fn research_access(token: str) -> Json {
     let o = json.object()
     json.set_bool(o, "ok", true)
     match lic_db() {
         ok(d) => {
             let lic = lic_valid(d, token)
-            if json.len(lic) == 0 {
+            if json.len(lic) == 0 && !remote_license_ok(token) {
                 json.set_bool(o, "ok", false)
                 json.set_str(o, "reason", "no_license")
             }
             return o
         },
         err(e) => {
-            json.set_bool(o, "ok", false)
-            json.set_str(o, "reason", "db")
+            if !remote_license_ok(token) {
+                json.set_bool(o, "ok", false)
+                json.set_str(o, "reason", "db")
+            }
             return o
         }
     }

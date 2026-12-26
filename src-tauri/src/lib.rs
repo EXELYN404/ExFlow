@@ -145,6 +145,11 @@ fn spawn_engine(app: &AppHandle, state: &EngineState, public_url: Option<String>
     let ca = ensure_ca_bundle(app, &data_dir);
     println!("engine ca bundle: {} ({} bytes)", ca.display(), CA_BUNDLE.len());
     let sidecar = sidecar.env("HOME", data_dir.to_string_lossy().to_string());
+    #[cfg(target_os = "android")]
+    let sidecar = match option_env!("VITE_LICENSE_SERVER_URL") {
+        Some(url) if !url.trim().is_empty() => sidecar.env("EXFLOW_LICENSE_SERVER_URL", url),
+        _ => sidecar,
+    };
     let sidecar = match public_url {
         Some(url) if !url.is_empty() => sidecar.env("EXFLOW_PUBLIC_URL", url),
         _ => sidecar,
